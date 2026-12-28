@@ -1,5 +1,9 @@
 # ClearFeed（净流 AI）
 
+[![Android CI](https://github.com/jerryxyj/clearfeed/actions/workflows/android-ci.yml/badge.svg)](https://github.com/jerryxyj/clearfeed/actions/workflows/android-ci.yml)
+[![Release](https://img.shields.io/github/v/release/jerryxyj/clearfeed?include_prereleases)](https://github.com/jerryxyj/clearfeed/releases)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
+
 > 面向 **X (`x.com` / `com.twitter.android`)** 与 **小红书 (`xiaohongshu.com` / `com.xingin.xhs`)** 的开源 Android AI 净化工具。  
 > 提供 **双引擎模式**：**内置 AI 净化浏览器（免无障碍 · 支持企业托管设备，网页 DOM 直接折叠）** + **原生无障碍穿透式微悬浮层（可选）**。
 
@@ -54,14 +58,15 @@ flowchart LR
 
 ## 快速开始
 
-1. **构建 Debug APK**
+1. **直接下载 APK（推荐）**
+   - 前往 [GitHub Releases](https://github.com/jerryxyj/clearfeed/releases) 下载最新版 `ClearFeed-v0.1.0-debug.apk`（附带 `SHA256SUMS.txt` 校验文件），或自行从源码构建：
    ```bash
    ./gradlew assembleDebug
    ```
-   产物路径：`app/build/outputs/apk/debug/app-debug.apk`
+   源码构建产物路径：`app/build/outputs/apk/debug/app-debug.apk`
 2. **安装到 Android 手机**（Android 9 / API 28+，纯图看图鉴广需 Android 11+）
    ```bash
-   adb install -r app/build/outputs/apk/debug/app-debug.apk
+   adb install -r ClearFeed-v0.1.0-debug.apk
    ```
 3. **填写 API Key**
    - 前往「设置」页面，选择 **Gemini API**（默认 `gemini-3.5-flash-lite` + `gemini-helium`）或 **OpenAI 兼容接口**（如 DeepSeek），填入 Key 后点击「测试 API 连接」。
