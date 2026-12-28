@@ -16,9 +16,10 @@
 - **Dual-Engine Design (Corporate MDM Friendly)**
   - **Built-in AI Clean Browser (No Accessibility Needed · Recommended)**: Supports **6 platforms** — **X**, **Xiaohongshu / RedNote** (`xiaohongshu.com` / `rednote.com`), **Reddit** (with Shadow-DOM-safe overlays), **Threads**, **Bluesky**, and **Zhihu** (auto Desktop PC mode to avoid mobile app walls) — with lazy-loading, a clean **dropdown platform switcher**, per-platform visibility toggles, one-tap RedNote **Login / Wide PC Viewport** controls, external app-hijack blocking, and one-tap **`App↗` (`原App↗`)** deep-link handoff to official native apps.
   - **Native Accessibility Pass-Through Overlay (Optional)**: All anchored badges and translucent collapse masks use `FLAG_NOT_TOUCHABLE` so scrolling and taps pass straight through to the underlying app. Overlays clear immediately on scroll and re-render `220ms` after pausing.
-- **Flexible Display Modes**
-  - **Top Dynamic-Island Capsule**: Compact top notification pill ideal for post detail pages, with an interactive **`🔍 Fact-Check`** action when suspected misinformation is detected.
-  - **Post-Anchored Badge / Translucent Collapse Mask**: Switch between inline badges, full collapse masks, or paused mode at any time.
+- **Flexible Display Modes (Zero-Distraction Default)**
+  - **Stealth Mode (Default)**: Hides ads/soft-ads completely (`display: none`) on single-column feeds (X, Reddit, Threads, Bluesky, Zhihu), and turns flagged RedNote / Xiaohongshu waterfall cards into **calm frosted placeholders** showing the concise filter reason + tap-to-view/verify — zero loud orange/red banners, zero scroll-back flash thanks to an in-page **0ms JS verdict cache**.
+  - **Minimal Mask / Corner Badge / Top Dynamic-Island Capsule**: Switch styles anytime from the browser toolbar, including interactive **`🔍 Fact-Check`** for suspected misinformation.
+- **Built-in Browser Multimodal Image Ad Screening (Android 9+)**: Inspects cover/post images (downscaled ≤ 512px JPEG) on short-caption or image-only posts via Gemini vision to catch ad copy baked into pictures, falling back cleanly to text screening on non-Gemini providers.
 - **3-Tier Filter Funnel (Fast & Low Cost)**
   1. **L1 Local Rules (0ms, Free)**: Instantly catches native promoted labels (`Promoted` / `广告` / `品牌合作`), crypto referral spam, private-chat diversion bait, and user-defined keywords.
   2. **L2 Batched LLM Screening**: Batches up to 6 posts per call using **`gemini-3.5-flash-lite`** (or any OpenAI-compatible `/chat/completions` endpoint such as DeepSeek or Ollama) with strict JSON Schema output and `"store": false`.
@@ -64,14 +65,14 @@ flowchart LR
 ## Quick Start
 
 1. **Download APK (Recommended)**
-   - Grab the latest **R8-shrunk `ClearFeed-v0.4.0.apk` (~2.7 MB)** (with `SHA256SUMS.txt`) from [GitHub Releases](https://github.com/jerryxyj/clearfeed/releases), or subscribe automatically with **[Obtainium](https://github.com/ImranR98/Obtainium)** using `https://github.com/jerryxyj/clearfeed`. Or build from source:
+   - Grab the latest **R8-shrunk `ClearFeed-v0.5.0.apk` (~2.7 MB)** (with `SHA256SUMS.txt`) from [GitHub Releases](https://github.com/jerryxyj/clearfeed/releases), or subscribe automatically with **[Obtainium](https://github.com/ImranR98/Obtainium)** using `https://github.com/jerryxyj/clearfeed`. Or build from source:
    ```bash
    ./gradlew assembleRelease
    ```
    Source build output: `app/build/outputs/apk/release/app-release.apk`
 2. **Install on Android** (Android 9 / API 28+; optional screenshot check requires Android 11+)
    ```bash
-   adb install -r ClearFeed-v0.4.0.apk
+   adb install -r ClearFeed-v0.5.0.apk
    ```
 3. **Configure Your API Key (BYOK)**
    - Open the **Settings** tab, choose **Gemini API** (free/low-cost key via [Google AI Studio](https://aistudio.google.com/apikey), default `gemini-3.5-flash-lite` + `gemini-helium`) or an **OpenAI-compatible API** (e.g. DeepSeek or local **Ollama**), enter your key, and tap **Test API Connection**.

@@ -16,9 +16,10 @@
 - **双引擎自由选择（兼容企业 MDM 策略）**
   - **内置 AI 净化浏览器（免无障碍 · 推荐）**：支持 **6 大平台** —— **X**、**小红书 / RedNote**（自动识别 `xiaohongshu.com` / `rednote.com`，提供一键 **`去登录`** 与 **`宽屏`** 侧栏视口切换）、**Reddit**（兼容 Shadow DOM）、**Threads**、**Bluesky** 与 **知乎**（默认 PC 网页版避开下载 App 弹窗）；采用懒加载 + **顶部下拉平台切换器**、首页可自定义隐藏不用的平台、拦截第三方 App 劫持，并支持全部 6 平台 **`原App↗`** 一键跳转官方客户端详情页。
   - **原生无障碍穿透式微悬浮（可选）**：所有悬浮角标与半透明遮罩均启用 `FLAG_NOT_TOUCHABLE`（点击与滑动直接穿透至底层 App）；滑动立即隐藏贴合层，停顿 `220ms` 后再渲染。
-- **双模式自由切换**
-  - **顶部灵动岛胶囊提醒**：在状态栏下方轻量滑出原因提示，特别适合小红书笔记详情页；命中疑似谣言时提供「`🔍 核查`」按钮触发联网事实核查。
-  - **帖子位置贴合角标 / 整帖半透明遮罩**：支持在 `右上角微角标` 与 `整帖半透明折叠遮罩` 之间一键切换对比手感。
+- **无打扰净化模式（默认「静默净化」）**
+  - **静默净化（Stealth · 默认）**：单列信息流（X / Reddit / Threads / Bluesky / 知乎）中的广告/软广直接隐身（`display: none`）；小红书双列瀑布流卡片收成**克制的淡灰毛玻璃占位卡**，轻柔展示过滤原因与轻触查看/核查提示（无红框、无橙框、无刺眼横幅）。内置 **0ms JS 本地缓存**，回刷零闪烁、零延迟。
+  - **极简折叠 / 角标 / 顶部灵动岛胶囊**：随时在浏览器状态栏一键切换；疑似不实内容支持点击 **`🔍 核查`** 联网辟谣。
+- **内置浏览器纯图多模态鉴广（Android 9+）**：对正文极短或纯图帖子自动抓取封面/配图缩略图（≤ 512px JPEG），调用 Gemini 多模态识别图中硬广/软广文字，非 Gemini 接口自动回退纯文本初筛。
 - **三级漏斗筛选引擎（低延迟 + 极低成本）**
   1. **L1 本地规则（0ms，零成本）**：直接识别官方推广标记（`Promoted` / `广告` / `品牌合作`）、币圈返佣引流、私域导流与用户自定义关键词。
   2. **L2 极速 LLM 批量初筛**：每次最多打包 6 条帖子调用 **`gemini-3.5-flash-lite`**（或任意 OpenAI 兼容接口，如 DeepSeek / Ollama），强制 JSON Schema 结构化输出；所有请求均携带 `"store": false`。
@@ -64,14 +65,14 @@ flowchart LR
 ## 快速开始
 
 1. **直接下载 APK（推荐）**
-   - 前往 [GitHub Releases](https://github.com/jerryxyj/clearfeed/releases) 下载最新版 **R8 压缩包 `ClearFeed-v0.4.0.apk`（约 2.7 MB）**（附带 `SHA256SUMS.txt` 校验文件），也可使用 **[Obtainium](https://github.com/ImranR98/Obtainium)** 订阅 `https://github.com/jerryxyj/clearfeed` 自动跟踪更新，或自行从源码构建：
+   - 前往 [GitHub Releases](https://github.com/jerryxyj/clearfeed/releases) 下载最新版 **R8 压缩包 `ClearFeed-v0.5.0.apk`（约 2.7 MB）**（附带 `SHA256SUMS.txt` 校验文件），也可使用 **[Obtainium](https://github.com/ImranR98/Obtainium)** 订阅 `https://github.com/jerryxyj/clearfeed` 自动跟踪更新，或自行从源码构建：
    ```bash
    ./gradlew assembleRelease
    ```
    源码构建产物路径：`app/build/outputs/apk/release/app-release.apk`
 2. **安装到 Android 手机**（Android 9 / API 28+，纯图看图鉴广需 Android 11+）
    ```bash
-   adb install -r ClearFeed-v0.4.0.apk
+   adb install -r ClearFeed-v0.5.0.apk
    ```
 3. **填写 API Key**
    - 前往「设置」页面，选择 **Gemini API**（可在 [Google AI Studio](https://aistudio.google.com/apikey) 获取免费/低价 Key，默认 `gemini-3.5-flash-lite` + `gemini-helium`）或 **OpenAI 兼容接口**（如 DeepSeek 或本地 **Ollama**），填入 Key 后点击「测试 API 连接」。
