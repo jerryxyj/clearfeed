@@ -79,6 +79,16 @@ object WebUrlPolicy {
         SocialPlatform.SIMULATOR -> X_URL
     }
 
+    fun hostLabelFor(platform: SocialPlatform): String = when (platform) {
+        SocialPlatform.X -> "x.com"
+        SocialPlatform.XIAOHONGSHU -> "xiaohongshu.com"
+        SocialPlatform.REDDIT -> "reddit.com"
+        SocialPlatform.THREADS -> "threads.net"
+        SocialPlatform.BLUESKY -> "bsky.app"
+        SocialPlatform.ZHIHU -> "zhihu.com"
+        SocialPlatform.SIMULATOR -> "clearfeed.local"
+    }
+
     private const val DESKTOP_CHROME_UA =
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 

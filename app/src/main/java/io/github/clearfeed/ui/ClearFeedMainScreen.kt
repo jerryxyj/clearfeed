@@ -68,9 +68,7 @@ fun ClearFeedMainScreen(
         settingsRepository = settingsRepository,
         verdictDb = verdictDb,
         filterPipeline = filterPipeline,
-        initialUrl = WebUrlPolicy.defaultUrlFor(
-            settingsRepository.getCurrent().enabledBrowserPlatforms().first()
-        )
+        initialUrl = null
     )
 
     var flaggedItems by remember { mutableStateOf<List<FilterVerdict>>(emptyList()) }
@@ -124,7 +122,11 @@ fun ClearFeedMainScreen(
                     onNavigateToSettings = { selectedTab = ClearFeedTab.SETTINGS },
                     onNavigateToSimulator = { selectedTab = ClearFeedTab.SIMULATOR },
                     onOpenBrowser = { url ->
-                        if (browserState.currentUrl != url) {
+                        val targetPlatform = WebUrlPolicy.detectPlatform(url)
+                        val currentPlatform = browserState.currentUrl
+                            .takeIf { it.isNotBlank() }
+                            ?.let { WebUrlPolicy.detectPlatform(it) }
+                        if (currentPlatform != targetPlatform) {
                             browserState.loadSite(url)
                         }
                         selectedTab = ClearFeedTab.BROWSER

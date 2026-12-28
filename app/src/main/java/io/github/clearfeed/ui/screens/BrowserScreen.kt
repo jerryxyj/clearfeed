@@ -13,6 +13,7 @@ import android.view.ViewGroup
 import android.view.Window
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -23,7 +24,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,14 +36,17 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -94,17 +97,19 @@ class ClearFeedBrowserState(
     private val verdictDb: VerdictCacheDatabase,
     private val filterPipeline: FilterPipeline,
     scope: CoroutineScope,
-    initialUrl: String
+    initialUrl: String? = null
 ) {
-    var currentUrl by mutableStateOf(initialUrl)
+    var currentUrl by mutableStateOf(initialUrl.orEmpty())
         private set
     var pageProgress by mutableIntStateOf(0)
         private set
     var isLoadingPage by mutableStateOf(false)
         private set
+    var isSwitchingSite by mutableStateOf(false)
+        private set
     var canGoBack by mutableStateOf(false)
         private set
-    var desktopMode by mutableStateOf(WebUrlPolicy.recommendedDesktopMode(initialUrl))
+    var desktopMode by mutableStateOf(initialUrl?.let { WebUrlPolicy.recommendedDesktopMode(it) } ?: false)
         private set
     var isEvaluating by mutableStateOf(false)
         private set
@@ -181,6 +186,9 @@ class ClearFeedBrowserState(
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
                 pageProgress = newProgress
                 isLoadingPage = newProgress in 1..99
+                if (newProgress >= 50) {
+                    isSwitchingSite = false
+                }
             }
 
             override fun onCreateWindow(
@@ -270,12 +278,29 @@ class ClearFeedBrowserState(
                 lastError = null
             }
 
+            override fun onPageCommitVisible(view: WebView?, url: String?) {
+                super.onPageCommitVisible(view, url)
+                isSwitchingSite = false
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
+                isSwitchingSite = false
                 if (!url.isNullOrBlank()) currentUrl = url
                 canGoBack = view?.canGoBack() == true
                 runCatching { CookieManager.getInstance().flush() }
                 injectFilterScript(view)
+            }
+
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?
+            ) {
+                super.onReceivedError(view, request, error)
+                if (request?.isForMainFrame == true) {
+                    isSwitchingSite = false
+                }
             }
 
             override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
@@ -286,7 +311,9 @@ class ClearFeedBrowserState(
             }
         }
 
-        loadUrl(initialUrl)
+        if (!initialUrl.isNullOrBlank()) {
+            loadUrl(initialUrl)
+        }
     }
 
     private fun applyViewportSettings(target: WebSettings, isDesktop: Boolean) {
@@ -320,10 +347,14 @@ class ClearFeedBrowserState(
     }
 
     fun loadSite(url: String) {
+        webView.stopLoading()
         pageScannedCount = 0
         pageFlaggedCount = 0
         lastError = null
         bridge.resetPageCounters()
+        isSwitchingSite = true
+        isLoadingPage = true
+        pageProgress = 10
         applyViewportMode(WebUrlPolicy.recommendedDesktopMode(url))
         currentUrl = url
         webView.loadUrl(url)
@@ -414,7 +445,7 @@ fun rememberClearFeedBrowserState(
     settingsRepository: SettingsRepository,
     verdictDb: VerdictCacheDatabase,
     filterPipeline: FilterPipeline,
-    initialUrl: String = WebUrlPolicy.X_URL
+    initialUrl: String? = null
 ): ClearFeedBrowserState {
     val scope = rememberCoroutineScope()
     val state = remember(context.applicationContext) {
@@ -441,10 +472,23 @@ fun BrowserScreen(
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit
 ) {
     val context = LocalContext.current
-    val activePlatform = WebUrlPolicy.detectPlatform(browserState.currentUrl)
-    val isDetailPost = WebUrlPolicy.extractPostId(browserState.currentUrl) != null
+    val enabledPlatforms = settings.enabledBrowserPlatforms()
+    val activePlatform = if (browserState.currentUrl.isBlank()) {
+        enabledPlatforms.first()
+    } else {
+        WebUrlPolicy.detectPlatform(browserState.currentUrl)
+    }
+    val isDetailPost = browserState.currentUrl.isNotBlank() &&
+        WebUrlPolicy.extractPostId(browserState.currentUrl) != null
     var showToast by remember { mutableStateOf(false) }
     var dismissedHintKey by remember { mutableStateOf<String?>(null) }
+    var platformMenuExpanded by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        if (browserState.currentUrl.isBlank()) {
+            browserState.loadSite(WebUrlPolicy.defaultUrlFor(enabledPlatforms.first()))
+        }
+    }
 
     val loginHintText = when {
         activePlatform == SocialPlatform.X && WebUrlPolicy.isAuthPage(browserState.currentUrl) ->
@@ -488,34 +532,82 @@ fun BrowserScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 8.dp, vertical = 4.dp)
             ) {
-                val enabledPlatforms = settings.enabledBrowserPlatforms()
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .horizontalScroll(rememberScrollState()),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        enabledPlatforms.forEach { platform ->
-                            FilterChip(
-                                selected = activePlatform == platform,
-                                onClick = { browserState.loadSite(WebUrlPolicy.defaultUrlFor(platform)) },
-                                label = {
-                                    Text(
-                                        platform.localizedShortLabel(strings.isZh),
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 12.sp,
-                                        maxLines = 1
-                                    )
-                                }
-                            )
+                    Box {
+                        Surface(
+                            onClick = { platformMenuExpanded = true },
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = activePlatform.localizedShortLabel(strings.isZh),
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.sp,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    maxLines = 1
+                                )
+                                Icon(
+                                    imageVector = Icons.Default.ArrowDropDown,
+                                    contentDescription = strings.switchPlatformDesc,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+
+                        DropdownMenu(
+                            expanded = platformMenuExpanded,
+                            onDismissRequest = { platformMenuExpanded = false }
+                        ) {
+                            enabledPlatforms.forEach { platform ->
+                                val isSelected = platform == activePlatform
+                                DropdownMenuItem(
+                                    text = {
+                                        Column {
+                                            Text(
+                                                text = platform.localizedName(strings.isZh),
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                style = MaterialTheme.typography.bodyMedium
+                                            )
+                                            Text(
+                                                text = WebUrlPolicy.hostLabelFor(platform),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    },
+                                    trailingIcon = if (isSelected) {
+                                        {
+                                            Icon(
+                                                imageVector = Icons.Default.Check,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    },
+                                    onClick = {
+                                        platformMenuExpanded = false
+                                        if (!isSelected || browserState.currentUrl.isBlank()) {
+                                            browserState.loadSite(WebUrlPolicy.defaultUrlFor(platform))
+                                        }
+                                    }
+                                )
+                            }
                         }
                     }
+
+                    Spacer(modifier = Modifier.weight(1f))
 
                     CompactModeChip(
                         label = strings.openInAppChip,
@@ -637,7 +729,7 @@ fun BrowserScreen(
             }
         }
 
-        // Main WebView Container + Floating Capsule Toast
+        // Main WebView Container + Clean Site-Switch Cover + Floating Capsule Toast
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             AndroidView(
                 factory = {
@@ -648,6 +740,27 @@ fun BrowserScreen(
                 },
                 modifier = Modifier.fillMaxSize()
             )
+
+            if (browserState.isSwitchingSite) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(32.dp))
+                        Text(
+                            text = strings.switchingPlatformLabel(activePlatform.localizedName(strings.isZh)),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
 
             androidx.compose.animation.AnimatedVisibility(
                 visible = showToast && browserState.toastVerdict != null,

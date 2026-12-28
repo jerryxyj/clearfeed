@@ -215,6 +215,13 @@ class WebBridgeProtocolTest {
         assertEquals(WebUrlPolicy.BLUESKY_URL, WebUrlPolicy.defaultUrlFor(SocialPlatform.BLUESKY))
         assertEquals(WebUrlPolicy.ZHIHU_URL, WebUrlPolicy.defaultUrlFor(SocialPlatform.ZHIHU))
 
+        assertEquals("x.com", WebUrlPolicy.hostLabelFor(SocialPlatform.X))
+        assertEquals("xiaohongshu.com", WebUrlPolicy.hostLabelFor(SocialPlatform.XIAOHONGSHU))
+        assertEquals("reddit.com", WebUrlPolicy.hostLabelFor(SocialPlatform.REDDIT))
+        assertEquals("threads.net", WebUrlPolicy.hostLabelFor(SocialPlatform.THREADS))
+        assertEquals("bsky.app", WebUrlPolicy.hostLabelFor(SocialPlatform.BLUESKY))
+        assertEquals("zhihu.com", WebUrlPolicy.hostLabelFor(SocialPlatform.ZHIHU))
+
         assertTrue(WebUrlPolicy.recommendedDesktopMode("https://www.xiaohongshu.com/explore"))
         assertTrue(WebUrlPolicy.recommendedDesktopMode("https://www.zhihu.com/"))
         assertFalse(WebUrlPolicy.recommendedDesktopMode("https://x.com/home"))
