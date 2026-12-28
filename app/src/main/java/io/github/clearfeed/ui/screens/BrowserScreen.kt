@@ -79,6 +79,7 @@ import io.github.clearfeed.data.VerdictCacheDatabase
 import io.github.clearfeed.filter.FilterPipeline
 import io.github.clearfeed.model.AnchoredOverlayMode
 import io.github.clearfeed.model.AppSettings
+import io.github.clearfeed.model.FilterCategory
 import io.github.clearfeed.model.FilterVerdict
 import io.github.clearfeed.model.SocialPlatform
 import io.github.clearfeed.ui.i18n.ClearFeedStrings
@@ -126,6 +127,8 @@ class ClearFeedBrowserState(
         private set
 
     private val defaultUa: String = WebSettings.getDefaultUserAgent(context)
+    @Volatile
+    private var currentUserAgent: String = WebUrlPolicy.sanitizeUserAgent(defaultUa, desktopMode)
     private var activePopupDialog: Dialog? = null
     private var activePopupWebView: WebView? = null
 
@@ -145,8 +148,11 @@ class ClearFeedBrowserState(
         scope = scope,
         onEvaluatingChange = { isEvaluating = it },
         onFlaggedItem = { verdict ->
-            toastVerdict = verdict
-            toastToken++
+            val currentMode = settingsRepository.getCurrent().anchoredOverlayMode
+            if (currentMode != AnchoredOverlayMode.STEALTH || verdict.category == FilterCategory.SUSPECTED_MISINFO) {
+                toastVerdict = verdict
+                toastToken++
+            }
         },
         onPageScannedDelta = { delta ->
             pageScannedCount += delta
@@ -156,7 +162,8 @@ class ClearFeedBrowserState(
         },
         onError = { msg ->
             lastError = msg
-        }
+        },
+        userAgentProvider = { currentUserAgent }
     )
 
     @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
@@ -322,7 +329,9 @@ class ClearFeedBrowserState(
     }
 
     private fun applyViewportSettings(target: WebSettings, isDesktop: Boolean) {
-        target.userAgentString = WebUrlPolicy.sanitizeUserAgent(defaultUa, isDesktop)
+        val ua = WebUrlPolicy.sanitizeUserAgent(defaultUa, isDesktop)
+        currentUserAgent = ua
+        target.userAgentString = ua
         target.useWideViewPort = true
         if (isDesktop) {
             target.loadWithOverviewMode = true
@@ -750,6 +759,11 @@ fun BrowserScreen(
                         modifier = Modifier.weight(1f)
                     )
 
+                    CompactModeChip(
+                        label = strings.modeStealth,
+                        selected = settings.anchoredOverlayMode == AnchoredOverlayMode.STEALTH,
+                        onClick = { onUpdateSettings { it.copy(anchoredOverlayMode = AnchoredOverlayMode.STEALTH) } }
+                    )
                     CompactModeChip(
                         label = strings.modeMask,
                         selected = settings.anchoredOverlayMode == AnchoredOverlayMode.MASK,

@@ -8,8 +8,12 @@ import io.github.clearfeed.data.VerdictCacheDatabase
 import io.github.clearfeed.filter.FilterPipeline
 import io.github.clearfeed.model.AnchoredOverlayMode
 import io.github.clearfeed.model.FilterVerdict
+import io.github.clearfeed.model.LlmProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import java.util.Collections
 
@@ -24,7 +28,9 @@ class WebFilterBridge(
     private val onFlaggedItem: (FilterVerdict) -> Unit,
     private val onPageScannedDelta: (Int) -> Unit,
     private val onPageFlaggedDelta: (Int) -> Unit,
-    private val onError: (String) -> Unit
+    private val onError: (String) -> Unit,
+    private val imageFetcher: WebImageFetcher = WebImageFetcher(),
+    private val userAgentProvider: () -> String? = { null }
 ) {
     private val inFlightDomIds = Collections.synchronizedSet(HashSet<String>())
     private val countedScannedHashes = Collections.synchronizedSet(HashSet<String>())
@@ -65,17 +71,63 @@ class WebFilterBridge(
                     pushVerdicts(instantMap, domIdsByHash, settings)
                 }
 
-                // Stage 2: L2 batched LLM
+                // Stage 2: optional multimodal vision for image-heavy short posts (Gemini only) + L2 text batch
                 if (pendingForLlm.isNotEmpty() && settings.hasActiveApiKey()) {
                     scope.launch(Dispatchers.Main.immediate) { onEvaluatingChange(true) }
-                    val result = filterPipeline.evaluatePosts(pendingForLlm, settings)
-                    val flaggedCount = result.verdicts.values.count { it.category.isFlagged }
-                    Log.d(TAG, "stage2 verdicts=${result.verdicts.size} flagged=$flaggedCount err=${result.lastError}")
-                    if (result.verdicts.isNotEmpty()) {
-                        pushVerdicts(result.verdicts, domIdsByHash, settings)
+
+                    val canUseVision = settings.enableBrowserVision && settings.llmProvider == LlmProvider.GEMINI
+                    val visionCandidates = if (canUseVision) {
+                        pendingForLlm.filter { it.isImageHeavyShortText && !it.imageUrl.isNullOrBlank() }
+                            .take(MAX_VISION_PER_BATCH)
+                    } else {
+                        emptyList()
                     }
-                    result.lastError?.let { msg ->
-                        scope.launch(Dispatchers.Main.immediate) { onError(msg) }
+                    val visionIds = visionCandidates.map { it.postIdHash }.toSet()
+                    val textPending = pendingForLlm.filter { it.postIdHash !in visionIds }.toMutableList()
+
+                    if (visionCandidates.isNotEmpty()) {
+                        val ua = userAgentProvider()
+                        val visionResults = coroutineScope {
+                            visionCandidates.map { post ->
+                                async {
+                                    val jpeg = post.imageUrl?.let { imgUrl ->
+                                        imageFetcher.fetchThumbnailJpeg(imgUrl, pageUrl, ua)
+                                    }
+                                    if (jpeg == null) {
+                                        post to null
+                                    } else {
+                                        val res = filterPipeline.evaluateWithScreenshot(post, jpeg, settings)
+                                        post to res
+                                    }
+                                }
+                            }.awaitAll()
+                        }
+
+                        val visionVerdicts = LinkedHashMap<String, FilterVerdict>()
+                        for ((post, outcome) in visionResults) {
+                            val verdict = outcome?.getOrNull()
+                            if (verdict != null) {
+                                visionVerdicts[post.postIdHash] = verdict
+                            } else {
+                                textPending.add(post)
+                            }
+                        }
+                        if (visionVerdicts.isNotEmpty()) {
+                            Log.d(TAG, "stage2 vision=${visionVerdicts.size} fallbackText=${textPending.size}")
+                            pushVerdicts(visionVerdicts, domIdsByHash, settings)
+                        }
+                    }
+
+                    if (textPending.isNotEmpty()) {
+                        val result = filterPipeline.evaluatePosts(textPending, settings)
+                        val flaggedCount = result.verdicts.values.count { it.category.isFlagged }
+                        Log.d(TAG, "stage2 verdicts=${result.verdicts.size} flagged=$flaggedCount err=${result.lastError}")
+                        if (result.verdicts.isNotEmpty()) {
+                            pushVerdicts(result.verdicts, domIdsByHash, settings)
+                        }
+                        result.lastError?.let { msg ->
+                            scope.launch(Dispatchers.Main.immediate) { onError(msg) }
+                        }
                     }
                 }
             } finally {
@@ -159,5 +211,6 @@ class WebFilterBridge(
 
     companion object {
         private const val TAG = "ClearFeedWeb"
+        private const val MAX_VISION_PER_BATCH = 2
     }
 }

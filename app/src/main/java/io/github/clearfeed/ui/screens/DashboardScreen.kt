@@ -374,6 +374,15 @@ fun DashboardScreen(
                 )
                 HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
                 PlatformToggleRow(
+                    title = strings.browserVisionTitle,
+                    subtitle = strings.browserVisionDesc,
+                    checked = settings.enableBrowserVision,
+                    onCheckedChange = { checked ->
+                        onUpdateSettings { it.copy(enableBrowserVision = checked) }
+                    }
+                )
+                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                PlatformToggleRow(
                     title = strings.platformVisionTitle,
                     subtitle = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                         strings.platformVisionDescSupported

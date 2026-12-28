@@ -1,6 +1,7 @@
 package io.github.clearfeed
 
 import io.github.clearfeed.filter.PromptTemplates
+import io.github.clearfeed.model.AnchoredOverlayMode
 import io.github.clearfeed.model.AppLanguage
 import io.github.clearfeed.model.AppSettings
 import io.github.clearfeed.model.AuthorNormalization
@@ -352,5 +353,47 @@ class WebBridgeProtocolTest {
         }
         assertTrue(zhPrompt.contains("知乎"))
         assertTrue(enPrompt.contains("Zhihu"))
+    }
+
+    @Test
+    fun stealthModeAndImageExtraction_defaultsScriptAndSanitization() {
+        val defaults = AppSettings()
+        assertEquals(AnchoredOverlayMode.STEALTH, defaults.anchoredOverlayMode)
+        assertTrue(defaults.enableBrowserVision)
+
+        val script = WebFeedInjector.buildBootstrapScript("STEALTH", true, isZh = true)
+        assertTrue(script.contains(".cf-stealth-hidden"))
+        assertTrue(script.contains("data-cf-stealth-hidden"))
+        assertTrue(script.contains("[data-cf-ghost=\"1\"]"))
+        assertFalse(script.contains("[data-cf-ghost=\"1\"] { position: relative !important;"))
+        assertTrue(script.contains("data-cf-post-key"))
+        assertTrue(script.contains(".cf-xhs-ghost-tap-shield"))
+        assertTrue(script.contains(".cf-xhs-ghost-label"))
+        assertTrue(script.contains(".cf-xhs-ghost-reason"))
+        assertTrue(script.contains(".cf-xhs-ghost-hint"))
+        assertTrue(script.contains("verdictsByKey"))
+        assertTrue(script.contains("applyCachedVerdictsFast"))
+        assertTrue(script.contains("requestAnimationFrame"))
+        assertTrue(script.contains("takeRecords"))
+        assertTrue(script.contains("data-cf-href"))
+        assertTrue(script.contains("extractPrimaryImageUrl"))
+        assertTrue(script.contains("SUSPECTED_MISINFO"))
+
+        val rawBatch = """
+            [
+              {"domId":"i1","platform":"XIAOHONGSHU","author":"种草君","content":"超好用","imageUrl":"https://sns-img.xhscdn.com/cover.jpg"},
+              {"domId":"i2","platform":"XIAOHONGSHU","author":"旅行家","content":"这是一个很长的游记标题超过四十五个字符用来测试不会误触发看图多模态识别消耗额外的Token和流量费用","imageUrl":"https://sns-img.xhscdn.com/long.jpg"},
+              {"domId":"i3","platform":"X","author":"@bad","content":"","imageUrl":"javascript:alert(1)"},
+              {"domId":"i4","platform":"X","author":"@imgonly","content":"","imageUrl":"https://pbs.twimg.com/media/abc.jpg"}
+            ]
+        """.trimIndent()
+        val parsed = WebBridgeProtocol.parseIncomingBatch(rawBatch, "https://www.rednote.com/explore")
+        assertEquals(3, parsed.size)
+        assertEquals("https://sns-img.xhscdn.com/cover.jpg", parsed[0].second.imageUrl)
+        assertTrue(parsed[0].second.isImageHeavyShortText)
+        assertFalse(parsed[1].second.isImageHeavyShortText)
+        assertEquals("https://pbs.twimg.com/media/abc.jpg", parsed[2].second.imageUrl)
+        assertTrue(parsed[2].second.isImageHeavyShortText)
+        assertEquals(null, WebUrlPolicy.sanitizeImageUrl("data:image/png;base64,abc"))
     }
 }

@@ -169,7 +169,21 @@ class FilterPipelineTest {
             jpegBytes: ByteArray,
             settings: AppSettings,
             onUsage: ((TokenUsage) -> Unit)?
-        ): Result<FilterVerdict> = Result.failure(UnsupportedOperationException())
+        ): Result<FilterVerdict> {
+            onUsage?.invoke(TokenUsage(inputTokens = 260, outputTokens = 24, estimatedCostUsd = 0.0002))
+            return Result.success(
+                FilterVerdict(
+                    postIdHash = post.postIdHash,
+                    category = FilterCategory.SOFT_AD,
+                    confidence = 0.94f,
+                    reason = "Image ad copy detected",
+                    source = VerdictSource.L2_MULTIMODAL,
+                    platform = post.platform,
+                    previewText = post.content,
+                    author = post.author
+                )
+            )
+        }
 
         override suspend fun factCheckPost(
             post: ExtractedPost,
@@ -263,5 +277,40 @@ class FilterPipelineTest {
         // Whitelisting a post unblocks the author
         store.markWhitelisted("p4")
         assertFalse(store.isAuthorBlocked(SocialPlatform.X, "@SpammerHQ"))
+    }
+
+    @Test
+    fun evaluateWithScreenshot_cachesMultimodalVerdictTracksUsageAndAutoBlocks() = runTest {
+        val store = FakeVerdictStore()
+        val fakeLlm = FakeLlmClient()
+        val pipeline = FilterPipeline(store, geminiClient = fakeLlm, openAiClient = fakeLlm)
+        val settings = AppSettings(
+            geminiApiKey = "key-123",
+            enableAuthorAutoBlock = true,
+            authorAutoBlockThreshold = 2
+        )
+
+        val imgPost1 = ExtractedPost(
+            postIdHash = "img1",
+            platform = SocialPlatform.XIAOHONGSHU,
+            screenContext = ScreenContext.WATERFALL_GRID,
+            author = "医美推荐官",
+            content = "(图片内容)",
+            bounds = NodeBounds(0, 0, 500, 600),
+            isImageHeavyShortText = true,
+            imageUrl = "https://example.com/1.jpg"
+        )
+        val imgPost2 = imgPost1.copy(postIdHash = "img2", imageUrl = "https://example.com/2.jpg")
+
+        val res1 = pipeline.evaluateWithScreenshot(imgPost1, byteArrayOf(1, 2, 3), settings).getOrThrow()
+        assertEquals(VerdictSource.L2_MULTIMODAL, res1.source)
+        assertEquals(FilterCategory.SOFT_AD, res1.category)
+        assertEquals(1, store.getUsageStats().totalRequests)
+        assertEquals(260L, store.getUsageStats().totalInputTokens)
+        assertFalse(store.isAuthorBlocked(SocialPlatform.XIAOHONGSHU, "医美推荐官"))
+
+        pipeline.evaluateWithScreenshot(imgPost2, byteArrayOf(4, 5, 6), settings).getOrThrow()
+        assertTrue(store.isAuthorBlocked(SocialPlatform.XIAOHONGSHU, "医美推荐官"))
+        assertEquals(VerdictSource.CACHE, store.get("img1")?.source)
     }
 }

@@ -34,12 +34,24 @@ class SettingsRepository private constructor(context: Context) {
             LlmProvider.valueOf(prefs.getString(KEY_LLM_PROVIDER, LlmProvider.GEMINI.name) ?: LlmProvider.GEMINI.name)
         }.getOrDefault(LlmProvider.GEMINI)
 
+        if (!prefs.getBoolean(KEY_STEALTH_DEFAULT_MIGRATED, false)) {
+            val storedMode = prefs.getString(KEY_ANCHORED_MODE, null)
+            val editor = prefs.edit().putBoolean(KEY_STEALTH_DEFAULT_MIGRATED, true)
+            if (storedMode == null ||
+                storedMode == AnchoredOverlayMode.BADGE.name ||
+                storedMode == AnchoredOverlayMode.MASK.name
+            ) {
+                editor.putString(KEY_ANCHORED_MODE, AnchoredOverlayMode.STEALTH.name)
+            }
+            editor.apply()
+        }
+
         val anchoredMode = runCatching {
             AnchoredOverlayMode.valueOf(
-                prefs.getString(KEY_ANCHORED_MODE, AnchoredOverlayMode.BADGE.name)
-                    ?: AnchoredOverlayMode.BADGE.name
+                prefs.getString(KEY_ANCHORED_MODE, AnchoredOverlayMode.STEALTH.name)
+                    ?: AnchoredOverlayMode.STEALTH.name
             )
-        }.getOrDefault(AnchoredOverlayMode.BADGE)
+        }.getOrDefault(AnchoredOverlayMode.STEALTH)
 
         return AppSettings(
             appLanguage = language,
@@ -51,6 +63,7 @@ class SettingsRepository private constructor(context: Context) {
             enableZhihu = prefs.getBoolean(KEY_ENABLE_ZHIHU, true),
             enableSimulatorOverlay = prefs.getBoolean(KEY_ENABLE_SIM_OVERLAY, true),
             enableMultimodalScreenshot = prefs.getBoolean(KEY_ENABLE_MULTIMODAL, false),
+            enableBrowserVision = prefs.getBoolean(KEY_ENABLE_BROWSER_VISION, true),
             enableTopCapsule = prefs.getBoolean(KEY_ENABLE_TOP_CAPSULE, true),
             topCapsuleDurationMs = prefs.getLong(KEY_TOP_CAPSULE_DURATION_MS, 2800L).coerceIn(1500L, 5000L),
             anchoredOverlayMode = anchoredMode,
@@ -87,6 +100,7 @@ class SettingsRepository private constructor(context: Context) {
             .putBoolean(KEY_ENABLE_ZHIHU, s.enableZhihu)
             .putBoolean(KEY_ENABLE_SIM_OVERLAY, s.enableSimulatorOverlay)
             .putBoolean(KEY_ENABLE_MULTIMODAL, s.enableMultimodalScreenshot)
+            .putBoolean(KEY_ENABLE_BROWSER_VISION, s.enableBrowserVision)
             .putBoolean(KEY_ENABLE_TOP_CAPSULE, s.enableTopCapsule)
             .putLong(KEY_TOP_CAPSULE_DURATION_MS, s.topCapsuleDurationMs)
             .putString(KEY_ANCHORED_MODE, s.anchoredOverlayMode.name)
@@ -118,9 +132,11 @@ class SettingsRepository private constructor(context: Context) {
         private const val KEY_ENABLE_ZHIHU = "enable_zhihu"
         private const val KEY_ENABLE_SIM_OVERLAY = "enable_sim_overlay"
         private const val KEY_ENABLE_MULTIMODAL = "enable_multimodal"
+        private const val KEY_ENABLE_BROWSER_VISION = "enable_browser_vision"
         private const val KEY_ENABLE_TOP_CAPSULE = "enable_top_capsule"
         private const val KEY_TOP_CAPSULE_DURATION_MS = "top_capsule_duration_ms"
         private const val KEY_ANCHORED_MODE = "anchored_mode"
+        private const val KEY_STEALTH_DEFAULT_MIGRATED = "migrated_stealth_default_v5"
         private const val KEY_ENABLE_FACT_CHECK_BTN = "enable_fact_check_btn"
         private const val KEY_ENABLE_AUTO_SWIPE = "enable_auto_swipe"
         private const val KEY_ENABLE_AUTHOR_AUTO_BLOCK = "enable_author_auto_block"
