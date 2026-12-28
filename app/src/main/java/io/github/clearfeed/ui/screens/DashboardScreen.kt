@@ -7,6 +7,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -44,6 +46,7 @@ import io.github.clearfeed.ui.i18n.ClearFeedStrings
 import io.github.clearfeed.web.WebUrlPolicy
 import java.util.Locale
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DashboardScreen(
     strings: ClearFeedStrings,
@@ -102,12 +105,15 @@ fun DashboardScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { onOpenBrowser(WebUrlPolicy.X_URL) }) {
-                        Text(strings.openXBtn)
-                    }
-                    Button(onClick = { onOpenBrowser(WebUrlPolicy.XHS_URL) }) {
-                        Text(strings.openXhsBtn)
+                val enabledPlatforms = settings.enabledBrowserPlatforms()
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    enabledPlatforms.forEach { platform ->
+                        Button(onClick = { onOpenBrowser(WebUrlPolicy.defaultUrlFor(platform)) }) {
+                            Text(platform.localizedShortLabel(strings.isZh))
+                        }
                     }
                 }
             }
@@ -337,6 +343,34 @@ fun DashboardScreen(
                     subtitle = strings.platformXhsDesc,
                     checked = settings.enableXiaohongshu,
                     onCheckedChange = { checked -> onUpdateSettings { it.copy(enableXiaohongshu = checked) } }
+                )
+                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                PlatformToggleRow(
+                    title = SocialPlatform.REDDIT.localizedName(strings.isZh),
+                    subtitle = strings.platformRedditDesc,
+                    checked = settings.enableReddit,
+                    onCheckedChange = { checked -> onUpdateSettings { it.copy(enableReddit = checked) } }
+                )
+                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                PlatformToggleRow(
+                    title = SocialPlatform.THREADS.localizedName(strings.isZh),
+                    subtitle = strings.platformThreadsDesc,
+                    checked = settings.enableThreads,
+                    onCheckedChange = { checked -> onUpdateSettings { it.copy(enableThreads = checked) } }
+                )
+                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                PlatformToggleRow(
+                    title = SocialPlatform.BLUESKY.localizedName(strings.isZh),
+                    subtitle = strings.platformBlueskyDesc,
+                    checked = settings.enableBluesky,
+                    onCheckedChange = { checked -> onUpdateSettings { it.copy(enableBluesky = checked) } }
+                )
+                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                PlatformToggleRow(
+                    title = SocialPlatform.ZHIHU.localizedName(strings.isZh),
+                    subtitle = strings.platformZhihuDesc,
+                    checked = settings.enableZhihu,
+                    onCheckedChange = { checked -> onUpdateSettings { it.copy(enableZhihu = checked) } }
                 )
                 HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
                 PlatformToggleRow(

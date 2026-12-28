@@ -7,17 +7,29 @@ import java.util.Locale
 enum class SocialPlatform(val displayName: String, val shortLabel: String) {
     X("X (Twitter)", "X"),
     XIAOHONGSHU("小红书", "小红书"),
+    REDDIT("Reddit", "Reddit"),
+    THREADS("Threads", "Threads"),
+    BLUESKY("Bluesky", "Bluesky"),
+    ZHIHU("知乎", "知乎"),
     SIMULATOR("模拟测试场", "测试");
 
     fun localizedName(isZh: Boolean): String = when (this) {
         X -> "X (Twitter)"
         XIAOHONGSHU -> if (isZh) "小红书" else "RedNote"
+        REDDIT -> "Reddit"
+        THREADS -> "Threads"
+        BLUESKY -> "Bluesky"
+        ZHIHU -> if (isZh) "知乎" else "Zhihu"
         SIMULATOR -> if (isZh) "模拟测试场" else "Simulator"
     }
 
     fun localizedShortLabel(isZh: Boolean): String = when (this) {
         X -> "X"
         XIAOHONGSHU -> if (isZh) "小红书" else "RedNote"
+        REDDIT -> "Reddit"
+        THREADS -> "Threads"
+        BLUESKY -> "Bluesky"
+        ZHIHU -> if (isZh) "知乎" else "Zhihu"
         SIMULATOR -> if (isZh) "测试" else "Sim"
     }
 }
@@ -227,6 +239,12 @@ object AuthorNormalization {
         "unknown",
         "x user",
         "rednote user",
+        "reddit user",
+        "threads user",
+        "bluesky user",
+        "知乎用户",
+        "匿名用户",
+        "zhihu user",
         "@test",
         "@user"
     )

@@ -48,6 +48,10 @@ data class AppSettings(
     val appLanguage: AppLanguage = AppLanguage.SYSTEM,
     val enableX: Boolean = true,
     val enableXiaohongshu: Boolean = true,
+    val enableReddit: Boolean = true,
+    val enableThreads: Boolean = true,
+    val enableBluesky: Boolean = true,
+    val enableZhihu: Boolean = true,
     val enableSimulatorOverlay: Boolean = true,
     val enableMultimodalScreenshot: Boolean = false,
     val enableTopCapsule: Boolean = true,
@@ -73,6 +77,28 @@ data class AppSettings(
             LlmProvider.GEMINI -> geminiApiKey.isNotBlank()
             LlmProvider.OPENAI_COMPATIBLE -> openAiApiKey.isNotBlank() && openAiBaseUrl.isNotBlank()
         }
+    }
+
+    fun isPlatformEnabled(platform: SocialPlatform): Boolean = when (platform) {
+        SocialPlatform.X -> enableX
+        SocialPlatform.XIAOHONGSHU -> enableXiaohongshu
+        SocialPlatform.REDDIT -> enableReddit
+        SocialPlatform.THREADS -> enableThreads
+        SocialPlatform.BLUESKY -> enableBluesky
+        SocialPlatform.ZHIHU -> enableZhihu
+        SocialPlatform.SIMULATOR -> enableSimulatorOverlay
+    }
+
+    fun enabledBrowserPlatforms(): List<SocialPlatform> {
+        val candidates = listOf(
+            SocialPlatform.X,
+            SocialPlatform.XIAOHONGSHU,
+            SocialPlatform.REDDIT,
+            SocialPlatform.THREADS,
+            SocialPlatform.BLUESKY,
+            SocialPlatform.ZHIHU
+        )
+        return candidates.filter { isPlatformEnabled(it) }.ifEmpty { listOf(SocialPlatform.X) }
     }
 
     fun parsedBlockedKeywords(): List<String> {

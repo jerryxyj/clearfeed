@@ -23,6 +23,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,6 +36,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -77,6 +79,7 @@ import io.github.clearfeed.model.AppSettings
 import io.github.clearfeed.model.FilterVerdict
 import io.github.clearfeed.model.SocialPlatform
 import io.github.clearfeed.ui.i18n.ClearFeedStrings
+import io.github.clearfeed.ui.i18n.stringsFor
 import io.github.clearfeed.web.WebFeedInjector
 import io.github.clearfeed.web.WebFilterBridge
 import io.github.clearfeed.web.WebUrlPolicy
@@ -349,11 +352,15 @@ class ClearFeedBrowserState(
         val liveUrl = webView.url?.takeIf { it.isNotBlank() } ?: currentUrl
         val plan = WebUrlPolicy.buildExternalAppLaunchPlan(liveUrl) ?: return false
 
-        val candidates = listOf(
-            Intent(Intent.ACTION_VIEW, Uri.parse(plan.primarySchemeUri)),
-            Intent(Intent.ACTION_VIEW, Uri.parse(plan.fallbackWebUrl)).setPackage(plan.targetPackage),
-            Intent(Intent.ACTION_VIEW, Uri.parse(plan.fallbackWebUrl))
-        )
+        val appLinkIntent = Intent(Intent.ACTION_VIEW, Uri.parse(plan.fallbackWebUrl)).setPackage(plan.targetPackage)
+        val schemeIntent = Intent(Intent.ACTION_VIEW, Uri.parse(plan.primarySchemeUri))
+        val browserFallbackIntent = Intent(Intent.ACTION_VIEW, Uri.parse(plan.fallbackWebUrl))
+
+        val candidates = if (plan.preferAppLink) {
+            listOf(appLinkIntent, schemeIntent, browserFallbackIntent)
+        } else {
+            listOf(schemeIntent, appLinkIntent, browserFallbackIntent)
+        }
 
         for (intent in candidates) {
             val launched = try {
@@ -367,7 +374,8 @@ class ClearFeedBrowserState(
             if (launched) return true
         }
 
-        Toast.makeText(activityContext, "未检测到已安装的官方 App", Toast.LENGTH_SHORT).show()
+        val toastText = stringsFor(settingsRepository.getCurrent().appLanguage).officialAppNotInstalledToast
+        Toast.makeText(activityContext, toastText, Toast.LENGTH_SHORT).show()
         return false
     }
 
@@ -443,6 +451,8 @@ fun BrowserScreen(
             strings.loginHintX
         activePlatform == SocialPlatform.XIAOHONGSHU ->
             strings.loginHintXhs
+        activePlatform == SocialPlatform.ZHIHU ->
+            strings.loginHintZhihu
         else -> null
     }
     val loginHintKey = if (loginHintText != null) "${activePlatform.name}_${loginHintText.hashCode()}" else null
@@ -478,29 +488,34 @@ fun BrowserScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 8.dp, vertical = 4.dp)
             ) {
+                val enabledPlatforms = settings.enabledBrowserPlatforms()
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    FilterChip(
-                        selected = activePlatform == SocialPlatform.X,
-                        onClick = { browserState.loadSite(WebUrlPolicy.X_URL) },
-                        label = { Text("X", fontWeight = FontWeight.SemiBold, fontSize = 12.sp) }
-                    )
-                    FilterChip(
-                        selected = activePlatform == SocialPlatform.XIAOHONGSHU,
-                        onClick = { browserState.loadSite(WebUrlPolicy.XHS_URL) },
-                        label = {
-                            Text(
-                                SocialPlatform.XIAOHONGSHU.localizedShortLabel(strings.isZh),
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 12.sp
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .horizontalScroll(rememberScrollState()),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        enabledPlatforms.forEach { platform ->
+                            FilterChip(
+                                selected = activePlatform == platform,
+                                onClick = { browserState.loadSite(WebUrlPolicy.defaultUrlFor(platform)) },
+                                label = {
+                                    Text(
+                                        platform.localizedShortLabel(strings.isZh),
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 12.sp,
+                                        maxLines = 1
+                                    )
+                                }
                             )
                         }
-                    )
-
-                    Spacer(modifier = Modifier.weight(1f))
+                    }
 
                     CompactModeChip(
                         label = strings.openInAppChip,
@@ -614,7 +629,7 @@ fun BrowserScreen(
                 ) {
                     Icon(
                         Icons.Default.Close,
-                        contentDescription = "关闭提示",
+                        contentDescription = strings.closeDesc,
                         modifier = Modifier.size(14.dp),
                         tint = MaterialTheme.colorScheme.onSecondaryContainer
                     )

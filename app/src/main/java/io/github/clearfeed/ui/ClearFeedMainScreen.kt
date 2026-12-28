@@ -68,7 +68,9 @@ fun ClearFeedMainScreen(
         settingsRepository = settingsRepository,
         verdictDb = verdictDb,
         filterPipeline = filterPipeline,
-        initialUrl = WebUrlPolicy.X_URL
+        initialUrl = WebUrlPolicy.defaultUrlFor(
+            settingsRepository.getCurrent().enabledBrowserPlatforms().first()
+        )
     )
 
     var flaggedItems by remember { mutableStateOf<List<FilterVerdict>>(emptyList()) }

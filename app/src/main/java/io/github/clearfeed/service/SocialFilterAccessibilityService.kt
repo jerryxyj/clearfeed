@@ -301,12 +301,7 @@ class SocialFilterAccessibilityService : AccessibilityService() {
 
     private fun findEnabledAdapter(pkg: String, settings: AppSettings): PlatformAdapter? {
         return adapters.firstOrNull { adapter ->
-            if (pkg !in adapter.packageNames) return@firstOrNull false
-            when (adapter.platform) {
-                SocialPlatform.X -> settings.enableX
-                SocialPlatform.XIAOHONGSHU -> settings.enableXiaohongshu
-                SocialPlatform.SIMULATOR -> settings.enableSimulatorOverlay
-            }
+            pkg in adapter.packageNames && settings.isPlatformEnabled(adapter.platform)
         }
     }
 
