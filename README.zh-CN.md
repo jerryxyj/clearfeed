@@ -23,7 +23,8 @@
   1. **L1 本地规则（0ms，零成本）**：直接识别官方推广标记（`Promoted` / `广告` / `品牌合作`）、币圈返佣引流、私域导流与用户自定义关键词。
   2. **L2 极速 LLM 批量初筛**：每次最多打包 6 条帖子调用 **`gemini-3.5-flash-lite`**（或任意 OpenAI 兼容接口，如 DeepSeek / Ollama），强制 JSON Schema 结构化输出；所有请求均携带 `"store": false`。
   3. **L3 联网搜索事实核查**：点击疑似不实胶囊上的「`🔍 核查`」时，调用 **`gemini-helium` + Google Search Grounding** 查证权威信源并弹窗展示结论与信源域名。
-- **本地 SQLite 哈希缓存**：已判定帖子（含正常帖子）本地缓存，二次刷到 0ms 直接命中，并支持在「记录」页一键「标记误判（加白名单）」。
+- **本地 SQLite 哈希缓存、营销号自动拉黑与 Token 统计**：已判定帖子（含正常帖子）本地缓存 0ms 命中；同一营销账号累计命中广告达到阈值后自动拉黑（**0ms / 0 Token 秒拦**），并在首页展示真实 API Token 用量与预估美元花费，支持「记录」页一键加白名单/解除拉黑。
+- **App 内置中英双语切换（i18n）**：可在「设置」顶部一键切换 **`跟随系统 / English / 简体中文`**，同步切换界面文案、WebView 注入按钮、悬浮提示及 LLM Prompt/判定理由语言。
 - **内置模拟测试场**：无需打开第三方 App 即可直接预览胶囊、微角标与遮罩效果；开启无障碍后亦可在模拟页触发真实系统悬浮层。
 - **BYOK（自带 API Key）**：开源无中间服务器，API Key 仅保存在本机应用私有存储中。
 
@@ -61,14 +62,14 @@ flowchart LR
 ## 快速开始
 
 1. **直接下载 APK（推荐）**
-   - 前往 [GitHub Releases](https://github.com/jerryxyj/clearfeed/releases) 下载最新版 `ClearFeed-v0.1.0-debug.apk`（附带 `SHA256SUMS.txt` 校验文件），或自行从源码构建：
+   - 前往 [GitHub Releases](https://github.com/jerryxyj/clearfeed/releases) 下载最新版 `ClearFeed-v0.2.0-debug.apk`（附带 `SHA256SUMS.txt` 校验文件），或自行从源码构建：
    ```bash
    ./gradlew assembleDebug
    ```
    源码构建产物路径：`app/build/outputs/apk/debug/app-debug.apk`
 2. **安装到 Android 手机**（Android 9 / API 28+，纯图看图鉴广需 Android 11+）
    ```bash
-   adb install -r ClearFeed-v0.1.0-debug.apk
+   adb install -r ClearFeed-v0.2.0-debug.apk
    ```
 3. **填写 API Key**
    - 前往「设置」页面，选择 **Gemini API**（默认 `gemini-3.5-flash-lite` + `gemini-helium`）或 **OpenAI 兼容接口**（如 DeepSeek），填入 Key 后点击「测试 API 连接」。

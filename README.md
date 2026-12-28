@@ -23,7 +23,8 @@
   1. **L1 Local Rules (0ms, Free)**: Instantly catches native promoted labels (`Promoted` / `广告` / `品牌合作`), crypto referral spam, private-chat diversion bait, and user-defined keywords.
   2. **L2 Batched LLM Screening**: Batches up to 6 posts per call using **`gemini-3.5-flash-lite`** (or any OpenAI-compatible `/chat/completions` endpoint such as DeepSeek or Ollama) with strict JSON Schema output and `"store": false`.
   3. **L3 Live Fact-Checking**: Tapping **`🔍 Fact-Check`** invokes **`gemini-helium` + Google Search Grounding** to verify claims against web sources and display citations inline.
-- **Local SQLite Hash Cache & Whitelist**: Caches all verdicts locally (including normal posts) for 0ms repeat hits, with one-tap false-positive whitelisting in the History tab.
+- **Local SQLite Hash Cache, Author Auto-Block & Token Tracking**: Caches all verdicts locally (including normal posts) for 0ms repeat hits, auto-blocks repeat promo authors after a configurable threshold (**0ms / 0 tokens**), tracks API token usage & estimated USD cost, and provides one-tap false-positive whitelisting/unblocking in the History tab.
+- **Bilingual In-App UI (i18n)**: Switch between **System / English / 简体中文** directly in Settings — instantly updating Compose UI, injected WebView DOM buttons, overlays, and LLM prompt/reason language.
 - **Built-in Simulator**: Preview capsules, badges, and collapse masks without opening third-party apps.
 - **BYOK (Bring Your Own Key)**: Zero backend servers. Your API key stays exclusively in app-private local storage.
 
@@ -61,14 +62,14 @@ flowchart LR
 ## Quick Start
 
 1. **Download APK (Recommended)**
-   - Grab the latest `ClearFeed-v0.1.0-debug.apk` (with `SHA256SUMS.txt`) from [GitHub Releases](https://github.com/jerryxyj/clearfeed/releases), or build from source:
+   - Grab the latest `ClearFeed-v0.2.0-debug.apk` (with `SHA256SUMS.txt`) from [GitHub Releases](https://github.com/jerryxyj/clearfeed/releases), or build from source:
    ```bash
    ./gradlew assembleDebug
    ```
    Source build output: `app/build/outputs/apk/debug/app-debug.apk`
 2. **Install on Android** (Android 9 / API 28+; optional screenshot check requires Android 11+)
    ```bash
-   adb install -r ClearFeed-v0.1.0-debug.apk
+   adb install -r ClearFeed-v0.2.0-debug.apk
    ```
 3. **Configure Your API Key (BYOK)**
    - Open the **Settings** tab, choose **Gemini API** (default `gemini-3.5-flash-lite` + `gemini-helium`) or an **OpenAI-compatible API** (e.g. DeepSeek), enter your key, and tap **Test API Connection**.
