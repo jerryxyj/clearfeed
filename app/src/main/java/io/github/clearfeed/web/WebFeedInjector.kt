@@ -14,6 +14,42 @@ object WebFeedInjector {
         return "if (window.__clearFeedSetConfig) { window.__clearFeedSetConfig('$safeMode', $enableFiltering, $isZh); }"
     }
 
+    fun buildViewportOverrideScript(forceWideDesktop: Boolean): String {
+        return if (forceWideDesktop) {
+            """
+(function() {
+  var head = document.head || document.getElementsByTagName('head')[0];
+  if (!head) return;
+  var w = Math.min(window.screen.width || 412, window.innerWidth || 412);
+  var scale = Math.max(0.28, Math.min(1, (w / 1080))).toFixed(2);
+  var content = 'width=1080, initial-scale=' + scale + ', minimum-scale=0.25, maximum-scale=3.0, user-scalable=yes';
+  var meta = document.querySelector('meta[name="viewport"]');
+  if (!meta) {
+    meta = document.createElement('meta');
+    meta.name = 'viewport';
+    head.appendChild(meta);
+  }
+  meta.setAttribute('content', content);
+})();
+            """.trimIndent()
+        } else {
+            """
+(function() {
+  var head = document.head || document.getElementsByTagName('head')[0];
+  if (!head) return;
+  var content = 'width=device-width, initial-scale=1, minimum-scale=0.35, maximum-scale=3.0, user-scalable=yes';
+  var meta = document.querySelector('meta[name="viewport"]');
+  if (!meta) {
+    meta = document.createElement('meta');
+    meta.name = 'viewport';
+    head.appendChild(meta);
+  }
+  meta.setAttribute('content', content);
+})();
+            """.trimIndent()
+        }
+    }
+
     fun buildBootstrapScript(
         displayMode: String,
         enableFiltering: Boolean,
@@ -83,6 +119,7 @@ object WebFeedInjector {
       '  box-sizing: border-box;',
       '}',
       '.cf-x-tweet-flagged { background: rgba(255, 152, 0, 0.06) !important; border-radius: 8px !important; }',
+      '.cf-feed-flagged { background: rgba(255, 152, 0, 0.06) !important; border-radius: 8px !important; }',
       '.cf-collapsed-bar {',
       '  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;',
       '  gap: 8px; margin: 6px 8px; padding: 10px 12px; border-radius: 12px;',
@@ -130,6 +167,26 @@ object WebFeedInjector {
     return h.indexOf('xiaohongshu.com') !== -1 ||
       h.indexOf('rednote.com') !== -1 ||
       h.indexOf('xhslink.com') !== -1;
+  }
+
+  function isRedditHost() {
+    var h = (location.hostname || '').toLowerCase();
+    return h.indexOf('reddit.com') !== -1 || h.indexOf('redd.it') !== -1;
+  }
+
+  function isThreadsHost() {
+    var h = (location.hostname || '').toLowerCase();
+    return h.indexOf('threads.net') !== -1 || h.indexOf('threads.com') !== -1;
+  }
+
+  function isBlueskyHost() {
+    var h = (location.hostname || '').toLowerCase();
+    return h.indexOf('bsky.app') !== -1;
+  }
+
+  function isZhihuHost() {
+    var h = (location.hostname || '').toLowerCase();
+    return h.indexOf('zhihu.com') !== -1;
   }
 
   function getOrAssignId(el) {
@@ -278,6 +335,251 @@ object WebFeedInjector {
     return results;
   }
 
+  function hasNestedTaggedAncestor(el) {
+    var parent = el.parentElement;
+    return !!(parent && parent.closest && parent.closest('[data-cf-id]'));
+  }
+
+  function extractRedditPosts() {
+    var results = [];
+    var nodes = document.querySelectorAll('shreddit-post, shreddit-ad-post, article[data-testid="post-container"], div[data-testid="post-container"]');
+    for (var i = 0; i < nodes.length; i++) {
+      var postEl = nodes[i];
+      var tag = (postEl.tagName || '').toUpperCase();
+      var hostEl = ((tag === 'SHREDDIT-POST' || tag === 'SHREDDIT-AD-POST') && postEl.parentElement && (postEl.parentElement.tagName || '').toUpperCase() === 'ARTICLE')
+        ? postEl.parentElement
+        : postEl;
+
+      if (hostEl.getAttribute('data-cf-seen') === '1' || postEl.getAttribute('data-cf-seen') === '1') continue;
+      if (hasNestedTaggedAncestor(hostEl)) continue;
+      if (!isNearViewport(hostEl) && !isNearViewport(postEl)) continue;
+
+      var title = (postEl.getAttribute('post-title') || '').trim();
+      if (!title) {
+        var titleEl = postEl.querySelector('[slot="title"], h1, h2, h3');
+        title = titleEl ? (titleEl.innerText || titleEl.textContent || '').trim() : '';
+      }
+
+      var bodyEl = postEl.querySelector('[slot="text-body"], [data-click-id="text"], p');
+      var body = bodyEl ? (bodyEl.innerText || bodyEl.textContent || '').trim() : '';
+
+      var subreddit = (postEl.getAttribute('subreddit-prefixed-name') || '').trim();
+      if (!subreddit) {
+        var subEl = postEl.querySelector('a[href^="/r/"]');
+        subreddit = subEl ? (subEl.innerText || subEl.textContent || '').trim() : '';
+      }
+
+      var author = (postEl.getAttribute('author') || '').trim();
+      if (!author) {
+        var authorEl = postEl.querySelector('a[href^="/user/"]');
+        author = authorEl ? (authorEl.innerText || authorEl.textContent || '').trim() : '';
+      }
+
+      var postKey = (postEl.getAttribute('permalink') || '').split('?')[0];
+      if (!postKey) {
+        var linkEl = postEl.querySelector('a[href*="/comments/"]');
+        postKey = linkEl ? (linkEl.getAttribute('href') || '').split('?')[0] : '';
+      }
+
+      var hasAd = tag === 'SHREDDIT-AD-POST' ||
+        postEl.hasAttribute('promoted') ||
+        (postEl.getAttribute('post-type') || '').toLowerCase() === 'promoted';
+      var adHint = hasAd ? 'Promoted' : null;
+      if (!hasAd) {
+        var spans = postEl.querySelectorAll('span');
+        for (var s = 0; s < spans.length; s++) {
+          var sp = spans[s];
+          if (bodyEl && bodyEl.contains(sp)) continue;
+          var st = (sp.textContent || '').trim().toLowerCase();
+          if (st === 'promoted' || st === 'sponsored' || st === '广告') {
+            hasAd = true;
+            adHint = (sp.textContent || '').trim();
+            break;
+          }
+        }
+      }
+
+      var combined = (title + (body ? '\n' + body : '')).trim();
+      if (!combined && !hasAd) {
+        combined = (postEl.innerText || '').trim().slice(0, 260);
+      }
+      if (combined.length < 4 && !hasAd) continue;
+
+      if (subreddit) {
+        combined = '[' + subreddit + '] ' + combined;
+      }
+
+      hostEl.setAttribute('data-cf-seen', '1');
+      postEl.setAttribute('data-cf-seen', '1');
+      results.push({
+        domId: getOrAssignId(hostEl),
+        postKey: postKey,
+        platform: 'REDDIT',
+        screenContext: 'SINGLE_COLUMN_FEED',
+        author: (author || 'Reddit User').slice(0, 60),
+        content: combined.slice(0, 500),
+        hasNativeAdMarker: hasAd,
+        nativeAdHint: adHint
+      });
+    }
+    return results;
+  }
+
+  function extractThreadsPosts() {
+    var results = [];
+    var items = document.querySelectorAll('[data-pressable-container="true"], article');
+    for (var i = 0; i < items.length; i++) {
+      var el = items[i];
+      if (el.getAttribute('data-cf-seen') === '1') continue;
+      if (hasNestedTaggedAncestor(el)) continue;
+      var rect = el.getBoundingClientRect();
+      if (rect.height < 60) continue;
+      if (!isNearViewport(el)) continue;
+
+      var linkEl = el.querySelector('a[href*="/post/"]');
+      var rawText = (el.innerText || '').replace(/\n{3,}/g, '\n\n').trim();
+      if (!linkEl && rawText.length < 12) continue;
+
+      var authorEl = el.querySelector('a[href^="/@"]');
+      var author = authorEl ? (authorEl.innerText || authorEl.textContent || '').trim() : '';
+      if (!author && authorEl) {
+        var href = authorEl.getAttribute('href') || '';
+        author = href.replace(/^\//, '').split('/')[0];
+      }
+      var postKey = linkEl ? (linkEl.getAttribute('href') || '').split('?')[0] : '';
+
+      var hasAd = false;
+      var adHint = null;
+      var spans = el.querySelectorAll('span');
+      for (var s = 0; s < spans.length; s++) {
+        var t = (spans[s].textContent || '').trim().toLowerCase();
+        if (t === 'sponsored' || t === 'paid partnership' || t === '赞助' || t === '广告') {
+          hasAd = true;
+          adHint = (spans[s].textContent || '').trim();
+          break;
+        }
+      }
+
+      if (rawText.length < 4 && !hasAd) continue;
+
+      el.setAttribute('data-cf-seen', '1');
+      results.push({
+        domId: getOrAssignId(el),
+        postKey: postKey,
+        platform: 'THREADS',
+        screenContext: 'SINGLE_COLUMN_FEED',
+        author: (author || 'Threads User').slice(0, 60),
+        content: rawText.slice(0, 500),
+        hasNativeAdMarker: hasAd,
+        nativeAdHint: adHint
+      });
+    }
+    return results;
+  }
+
+  function extractBlueskyPosts() {
+    var results = [];
+    var items = document.querySelectorAll('[data-testid^="feedItem-by-"], [data-testid^="postThreadItem-by-"]');
+    for (var i = 0; i < items.length; i++) {
+      var el = items[i];
+      if (el.getAttribute('data-cf-seen') === '1') continue;
+      if (hasNestedTaggedAncestor(el)) continue;
+      if (!isNearViewport(el)) continue;
+
+      var testId = el.getAttribute('data-testid') || '';
+      var byIdx = testId.indexOf('-by-');
+      var author = byIdx !== -1 ? '@' + testId.slice(byIdx + 4) : '';
+      if (!author) {
+        var profileEl = el.querySelector('a[href^="/profile/"]');
+        author = profileEl ? (profileEl.innerText || profileEl.textContent || '').trim() : '';
+      }
+
+      var textEl = el.querySelector('[data-testid="postText"]');
+      var content = textEl
+        ? (textEl.innerText || textEl.textContent || '').trim()
+        : (el.innerText || '').trim();
+      var linkEl = el.querySelector('a[href*="/post/"]');
+      var postKey = linkEl ? (linkEl.getAttribute('href') || '').split('?')[0] : '';
+
+      if (content.length < 4) continue;
+
+      el.setAttribute('data-cf-seen', '1');
+      results.push({
+        domId: getOrAssignId(el),
+        postKey: postKey,
+        platform: 'BLUESKY',
+        screenContext: 'SINGLE_COLUMN_FEED',
+        author: (author || 'Bluesky User').slice(0, 60),
+        content: content.slice(0, 500),
+        hasNativeAdMarker: false,
+        nativeAdHint: null
+      });
+    }
+    return results;
+  }
+
+  function extractZhihuPosts() {
+    var results = [];
+    var items = document.querySelectorAll('.Card.TopstoryItem, .TopstoryItem, .List-item, .Pc-feedAd-container, .Feed, .AnswerCard');
+    for (var i = 0; i < items.length; i++) {
+      var el = items[i];
+      if (el.getAttribute('data-cf-seen') === '1') continue;
+      if (hasNestedTaggedAncestor(el)) continue;
+      if (!isNearViewport(el)) continue;
+
+      var titleEl = el.querySelector('.ContentItem-title, h2, .QuestionHeader-title');
+      var title = titleEl ? (titleEl.innerText || titleEl.textContent || '').trim() : '';
+
+      var authorEl = el.querySelector('.AuthorInfo-name, .UserLink-link');
+      var authorMeta = el.querySelector('.AuthorInfo meta[itemprop="name"]');
+      var author = authorEl
+        ? (authorEl.innerText || authorEl.textContent || '').trim()
+        : (authorMeta ? (authorMeta.getAttribute('content') || '').trim() : '');
+
+      var bodyEl = el.querySelector('.RichContent-inner, .CopyrightRichText-richText, .RichText');
+      var body = bodyEl ? (bodyEl.innerText || bodyEl.textContent || '').trim() : '';
+
+      var linkEl = el.querySelector('a[href*="/answer/"], a[href*="/p/"], a[href*="/question/"]');
+      var postKey = linkEl ? (linkEl.getAttribute('href') || '').split('?')[0] : '';
+
+      var hasAd = el.classList.contains('Pc-feedAd-container') ||
+        !!el.querySelector('.Pc-feedAd-container, .Advert-badge, .MCNLinkCard, .GoodsRecommendCard, [class*="AdTag"], [data-za-detail-view-path-module="AdItem"]');
+      var adHint = hasAd ? '广告/推广' : null;
+      if (!hasAd) {
+        var badges = el.querySelectorAll('span, div[class*="Label"], div[class*="Badge"]');
+        for (var b = 0; b < badges.length; b++) {
+          var node = badges[b];
+          if (bodyEl && bodyEl.contains(node)) continue;
+          var bt = (node.textContent || '').trim();
+          if (bt === '广告' || bt === '品牌合作' || bt === '商业推广' || bt === '赞助') {
+            hasAd = true;
+            adHint = bt;
+            break;
+          }
+        }
+      }
+
+      var combined = (title + (body ? '\n' + body : '')).trim();
+      if (!combined && !hasAd) {
+        combined = (el.innerText || '').trim().slice(0, 260);
+      }
+      if (combined.length < 4 && !hasAd) continue;
+
+      el.setAttribute('data-cf-seen', '1');
+      results.push({
+        domId: getOrAssignId(el),
+        postKey: postKey,
+        platform: 'ZHIHU',
+        screenContext: 'SINGLE_COLUMN_FEED',
+        author: (author || '知乎用户').slice(0, 60),
+        content: combined.slice(0, 500),
+        hasNativeAdMarker: hasAd,
+        nativeAdHint: adHint
+      });
+    }
+    return results;
+  }
+
   function scanAndSubmit() {
     if (!state.enabled || state.mode === 'OFF') return;
     if (!window.ClearFeedBridge || !window.ClearFeedBridge.submitBatch) return;
@@ -303,6 +605,34 @@ object WebFeedInjector {
         batch.push(xhs[j]);
         if (batch.length >= 6) break;
       }
+    } else if (isRedditHost()) {
+      var reddit = extractRedditPosts();
+      for (var r = 0; r < reddit.length; r++) {
+        state.postsById[reddit[r].domId] = reddit[r];
+        batch.push(reddit[r]);
+        if (batch.length >= 6) break;
+      }
+    } else if (isThreadsHost()) {
+      var threads = extractThreadsPosts();
+      for (var th = 0; th < threads.length; th++) {
+        state.postsById[threads[th].domId] = threads[th];
+        batch.push(threads[th]);
+        if (batch.length >= 6) break;
+      }
+    } else if (isBlueskyHost()) {
+      var bsky = extractBlueskyPosts();
+      for (var bs = 0; bs < bsky.length; bs++) {
+        state.postsById[bsky[bs].domId] = bsky[bs];
+        batch.push(bsky[bs]);
+        if (batch.length >= 6) break;
+      }
+    } else if (isZhihuHost()) {
+      var zhihu = extractZhihuPosts();
+      for (var zh = 0; zh < zhihu.length; zh++) {
+        state.postsById[zhihu[zh].domId] = zhihu[zh];
+        batch.push(zhihu[zh]);
+        if (batch.length >= 6) break;
+      }
     }
 
     if (batch.length > 0) {
@@ -324,6 +654,13 @@ object WebFeedInjector {
   }
 
   function clearElementUI(el) {
+    var domId = el.getAttribute('data-cf-id');
+    if (domId && el.parentNode && el.parentNode.querySelectorAll) {
+      var external = el.parentNode.querySelectorAll('[data-cf-for="' + domId + '"]');
+      for (var e = 0; e < external.length; e++) {
+        external[e].remove();
+      }
+    }
     var existing = el.querySelectorAll(':scope > .cf-collapsed-bar, :scope > .cf-badge-bar, :scope > .cf-xhs-badge-overlay, :scope > .cf-xhs-mask-overlay, :scope > .cf-factcheck-box');
     for (var i = 0; i < existing.length; i++) {
       existing[i].remove();
@@ -340,7 +677,7 @@ object WebFeedInjector {
     for (var s = 0; s < softDimmed.length; s++) {
       softDimmed[s].classList.remove('cf-xhs-soft-dim');
     }
-    el.classList.remove('cf-xhs-card-flagged', 'cf-x-tweet-flagged');
+    el.classList.remove('cf-hidden-content', 'cf-xhs-card-flagged', 'cf-x-tweet-flagged', 'cf-feed-flagged');
     el.style.boxShadow = '';
     el.style.borderLeft = '';
     el.style.backgroundColor = '';
@@ -358,6 +695,7 @@ object WebFeedInjector {
     var pct = Math.round((verdict.confidence || 0) * 100);
     var isCollapsed = (state.mode === 'MASK') && !state.expandedById[domId];
     var isXhsMasonryCard = isXhsHost() && el.getAttribute('data-cf-kind') === 'xhs-card';
+    var usesShadowHost = !!el.shadowRoot && !isXhsMasonryCard;
 
     if (isXhsMasonryCard) {
       if (getComputedStyle(el).position === 'static') {
@@ -376,6 +714,13 @@ object WebFeedInjector {
           xhsChildren[sd].classList.add('cf-xhs-soft-dim');
         }
       }
+    } else if (usesShadowHost) {
+      if (isCollapsed) {
+        el.classList.add('cf-hidden-content');
+      } else {
+        el.classList.add('cf-feed-flagged');
+        el.style.borderLeft = '3px solid ' + verdict.accentColor;
+      }
     } else if (isCollapsed) {
       var children = el.children;
       for (var i = 0; i < children.length; i++) {
@@ -383,6 +728,9 @@ object WebFeedInjector {
       }
     } else if (isXHost()) {
       el.classList.add('cf-x-tweet-flagged');
+      el.style.borderLeft = '3px solid ' + verdict.accentColor;
+    } else if (!isXhsMasonryCard) {
+      el.classList.add('cf-feed-flagged');
       el.style.borderLeft = '3px solid ' + verdict.accentColor;
     }
 
@@ -460,7 +808,12 @@ object WebFeedInjector {
     actions.appendChild(whitelistBtn);
 
     bar.appendChild(actions);
-    el.insertBefore(bar, el.firstChild);
+    if (usesShadowHost && el.parentNode) {
+      bar.setAttribute('data-cf-for', domId);
+      el.parentNode.insertBefore(bar, el);
+    } else {
+      el.insertBefore(bar, el.firstChild);
+    }
 
     var fc = state.factChecksById[domId];
     if (fc) {
@@ -488,7 +841,14 @@ object WebFeedInjector {
         box.appendChild(src);
       }
 
-      if (bar.nextSibling) {
+      if (usesShadowHost && el.parentNode) {
+        box.setAttribute('data-cf-for', domId);
+        if (bar.nextSibling) {
+          el.parentNode.insertBefore(box, bar.nextSibling);
+        } else {
+          el.parentNode.appendChild(box);
+        }
+      } else if (bar.nextSibling) {
         el.insertBefore(box, bar.nextSibling);
       } else {
         el.appendChild(box);

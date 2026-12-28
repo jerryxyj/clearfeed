@@ -1,7 +1,9 @@
 package io.github.clearfeed
 
+import io.github.clearfeed.filter.PromptTemplates
 import io.github.clearfeed.model.AppLanguage
 import io.github.clearfeed.model.AppSettings
+import io.github.clearfeed.model.AuthorNormalization
 import io.github.clearfeed.model.FilterCategory
 import io.github.clearfeed.model.FilterVerdict
 import io.github.clearfeed.model.SocialPlatform
@@ -195,5 +197,160 @@ class WebBridgeProtocolTest {
         val item2 = arr[1].jsonObject
         assertFalse(item2["shouldFlag"]!!.jsonPrimitive.boolean)
         assertFalse(item2["allowFactCheck"]!!.jsonPrimitive.boolean)
+    }
+
+    @Test
+    fun multiPlatform_detectsAllSixPlatformsAndDesktopRecommendations() {
+        assertEquals(SocialPlatform.X, WebUrlPolicy.detectPlatform("https://x.com/home"))
+        assertEquals(SocialPlatform.XIAOHONGSHU, WebUrlPolicy.detectPlatform("https://www.rednote.com/explore"))
+        assertEquals(SocialPlatform.REDDIT, WebUrlPolicy.detectPlatform("https://www.reddit.com/r/androiddev/"))
+        assertEquals(SocialPlatform.REDDIT, WebUrlPolicy.detectPlatform("https://redd.it/abc123"))
+        assertEquals(SocialPlatform.THREADS, WebUrlPolicy.detectPlatform("https://www.threads.net/@meta/post/C123"))
+        assertEquals(SocialPlatform.THREADS, WebUrlPolicy.detectPlatform("https://www.threads.com/@meta"))
+        assertEquals(SocialPlatform.BLUESKY, WebUrlPolicy.detectPlatform("https://bsky.app/profile/bsky.app"))
+        assertEquals(SocialPlatform.ZHIHU, WebUrlPolicy.detectPlatform("https://zhuanlan.zhihu.com/p/123456789"))
+
+        assertEquals(WebUrlPolicy.REDDIT_URL, WebUrlPolicy.defaultUrlFor(SocialPlatform.REDDIT))
+        assertEquals(WebUrlPolicy.THREADS_URL, WebUrlPolicy.defaultUrlFor(SocialPlatform.THREADS))
+        assertEquals(WebUrlPolicy.BLUESKY_URL, WebUrlPolicy.defaultUrlFor(SocialPlatform.BLUESKY))
+        assertEquals(WebUrlPolicy.ZHIHU_URL, WebUrlPolicy.defaultUrlFor(SocialPlatform.ZHIHU))
+
+        assertEquals("x.com", WebUrlPolicy.hostLabelFor(SocialPlatform.X))
+        assertEquals("xiaohongshu.com", WebUrlPolicy.hostLabelFor(SocialPlatform.XIAOHONGSHU))
+        assertEquals("reddit.com", WebUrlPolicy.hostLabelFor(SocialPlatform.REDDIT))
+        assertEquals("threads.net", WebUrlPolicy.hostLabelFor(SocialPlatform.THREADS))
+        assertEquals("bsky.app", WebUrlPolicy.hostLabelFor(SocialPlatform.BLUESKY))
+        assertEquals("zhihu.com", WebUrlPolicy.hostLabelFor(SocialPlatform.ZHIHU))
+
+        assertTrue(WebUrlPolicy.recommendedDesktopMode("https://www.xiaohongshu.com/explore"))
+        assertTrue(WebUrlPolicy.recommendedDesktopMode("https://www.zhihu.com/"))
+        assertFalse(WebUrlPolicy.recommendedDesktopMode("https://x.com/home"))
+        assertFalse(WebUrlPolicy.recommendedDesktopMode("https://www.reddit.com/"))
+        assertFalse(WebUrlPolicy.recommendedDesktopMode("https://www.threads.net/"))
+        assertFalse(WebUrlPolicy.recommendedDesktopMode("https://bsky.app/"))
+
+        assertTrue(WebUrlPolicy.isAuthPage("https://www.zhihu.com/signin?next=%2F"))
+        assertTrue(WebUrlPolicy.isAuthPage("https://www.reddit.com/register/"))
+        assertTrue(WebUrlPolicy.isAuthPage("https://www.instagram.com/accounts/login/"))
+        assertEquals(SocialPlatform.XIAOHONGSHU, WebUrlPolicy.detectPlatform(WebUrlPolicy.REDNOTE_LOGIN_URL))
+        assertTrue(WebUrlPolicy.isAuthPage(WebUrlPolicy.REDNOTE_LOGIN_URL))
+
+        val wideViewportJs = WebFeedInjector.buildViewportOverrideScript(forceWideDesktop = true)
+        assertTrue(wideViewportJs.contains("width=1080"))
+        assertTrue(wideViewportJs.contains("user-scalable=yes"))
+
+        val readViewportJs = WebFeedInjector.buildViewportOverrideScript(forceWideDesktop = false)
+        assertTrue(readViewportJs.contains("width=device-width"))
+        assertTrue(readViewportJs.contains("user-scalable=yes"))
+    }
+
+    @Test
+    fun multiPlatform_buildsDeepLinksAndPrefersAppLinksWhereAppropriate() {
+        val redditPost = WebUrlPolicy.buildExternalAppLaunchPlan(
+            "https://www.reddit.com/r/Kotlin/comments/1abcde/cool_post/"
+        )
+        assertEquals("reddit://www.reddit.com/comments/1abcde", redditPost?.primarySchemeUri)
+        assertEquals("com.reddit.frontpage", redditPost?.targetPackage)
+        assertTrue(redditPost?.preferAppLink == true)
+
+        val redditHome = WebUrlPolicy.buildExternalAppLaunchPlan("https://www.reddit.com/")
+        assertEquals("reddit://www.reddit.com/", redditHome?.primarySchemeUri)
+
+        val threadsPost = WebUrlPolicy.buildExternalAppLaunchPlan(
+            "https://www.threads.net/@zuck/post/C8abc_123"
+        )
+        assertEquals("barcelona://main", threadsPost?.primarySchemeUri)
+        assertEquals("com.instagram.barcelona", threadsPost?.targetPackage)
+        assertTrue(threadsPost?.preferAppLink == true)
+        assertEquals("C8abc_123", WebUrlPolicy.extractPostId("https://www.threads.net/@zuck/post/C8abc_123"))
+
+        val bskyPost = WebUrlPolicy.buildExternalAppLaunchPlan(
+            "https://bsky.app/profile/alice.bsky.social/post/3k7xyz"
+        )
+        assertEquals("bluesky://", bskyPost?.primarySchemeUri)
+        assertEquals("xyz.blueskyweb.app", bskyPost?.targetPackage)
+        assertTrue(bskyPost?.preferAppLink == true)
+        assertEquals("3k7xyz", WebUrlPolicy.extractPostId("https://bsky.app/profile/alice.bsky.social/post/3k7xyz"))
+
+        val zhihuAnswer = WebUrlPolicy.buildExternalAppLaunchPlan(
+            "https://www.zhihu.com/question/123456/answer/789012"
+        )
+        assertEquals("zhihu://answer/789012", zhihuAnswer?.primarySchemeUri)
+        assertEquals("com.zhihu.android", zhihuAnswer?.targetPackage)
+        assertFalse(zhihuAnswer?.preferAppLink == true)
+
+        val zhihuArticle = WebUrlPolicy.buildExternalAppLaunchPlan(
+            "https://zhuanlan.zhihu.com/p/654321"
+        )
+        assertEquals("zhihu://articles/654321", zhihuArticle?.primarySchemeUri)
+
+        val zhihuQuestion = WebUrlPolicy.buildExternalAppLaunchPlan(
+            "https://www.zhihu.com/question/123456"
+        )
+        assertEquals("zhihu://question/123456", zhihuQuestion?.primarySchemeUri)
+
+        val zhihuHome = WebUrlPolicy.buildExternalAppLaunchPlan("https://www.zhihu.com/")
+        assertEquals("zhihu://feed", zhihuHome?.primarySchemeUri)
+    }
+
+    @Test
+    fun multiPlatform_injectorScriptBatchParsingSettingsAndPrompts() {
+        val script = WebFeedInjector.buildBootstrapScript("MASK", true, isZh = false)
+        assertTrue(script.contains("shreddit-post"))
+        assertTrue(script.contains("threads.net"))
+        assertTrue(script.contains("bsky.app"))
+        assertTrue(script.contains("zhihu.com"))
+        assertTrue(script.contains("shadowRoot"))
+        assertTrue(script.contains("data-cf-for"))
+
+        val rawBatch = """
+            [
+              {"domId":"r1","platform":"REDDIT","author":"","content":"[r/saas] I built this amazing tool"},
+              {"domId":"t1","platform":"THREADS","author":"","content":"Comment YES for my guide"},
+              {"domId":"b1","platform":"BLUESKY","author":"","content":"Free airdrop link"},
+              {"domId":"z1","platform":"ZHIHU","author":"","content":"谢邀，这款好物亲测推荐"}
+            ]
+        """.trimIndent()
+        val parsed = WebBridgeProtocol.parseIncomingBatch(rawBatch, "https://www.reddit.com/")
+        assertEquals(4, parsed.size)
+        assertEquals("Reddit User", parsed[0].second.author)
+        assertEquals("Threads User", parsed[1].second.author)
+        assertEquals("Bluesky User", parsed[2].second.author)
+        assertEquals("知乎用户", parsed[3].second.author)
+
+        assertEquals(null, AuthorNormalization.normalizeKey(SocialPlatform.REDDIT, "Reddit User"))
+        assertEquals(null, AuthorNormalization.normalizeKey(SocialPlatform.ZHIHU, "知乎用户"))
+        assertEquals(null, AuthorNormalization.normalizeKey(SocialPlatform.ZHIHU, "匿名用户"))
+
+        val customSettings = AppSettings(
+            enableX = false,
+            enableXiaohongshu = true,
+            enableReddit = true,
+            enableThreads = false,
+            enableBluesky = false,
+            enableZhihu = true
+        )
+        assertEquals(
+            listOf(SocialPlatform.XIAOHONGSHU, SocialPlatform.REDDIT, SocialPlatform.ZHIHU),
+            customSettings.enabledBrowserPlatforms()
+        )
+        val allOff = AppSettings(
+            enableX = false,
+            enableXiaohongshu = false,
+            enableReddit = false,
+            enableThreads = false,
+            enableBluesky = false,
+            enableZhihu = false
+        )
+        assertEquals(listOf(SocialPlatform.X), allOff.enabledBrowserPlatforms())
+
+        val zhPrompt = PromptTemplates.buildScreeningSystemInstruction(AppSettings(appLanguage = AppLanguage.ZH))
+        val enPrompt = PromptTemplates.buildScreeningSystemInstruction(AppSettings(appLanguage = AppLanguage.EN))
+        for (p in listOf("Reddit", "Threads", "Bluesky")) {
+            assertTrue(zhPrompt.contains(p))
+            assertTrue(enPrompt.contains(p))
+        }
+        assertTrue(zhPrompt.contains("知乎"))
+        assertTrue(enPrompt.contains("Zhihu"))
     }
 }

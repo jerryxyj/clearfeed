@@ -45,6 +45,10 @@ class SettingsRepository private constructor(context: Context) {
             appLanguage = language,
             enableX = prefs.getBoolean(KEY_ENABLE_X, true),
             enableXiaohongshu = prefs.getBoolean(KEY_ENABLE_XHS, true),
+            enableReddit = prefs.getBoolean(KEY_ENABLE_REDDIT, true),
+            enableThreads = prefs.getBoolean(KEY_ENABLE_THREADS, true),
+            enableBluesky = prefs.getBoolean(KEY_ENABLE_BLUESKY, true),
+            enableZhihu = prefs.getBoolean(KEY_ENABLE_ZHIHU, true),
             enableSimulatorOverlay = prefs.getBoolean(KEY_ENABLE_SIM_OVERLAY, true),
             enableMultimodalScreenshot = prefs.getBoolean(KEY_ENABLE_MULTIMODAL, false),
             enableTopCapsule = prefs.getBoolean(KEY_ENABLE_TOP_CAPSULE, true),
@@ -77,6 +81,10 @@ class SettingsRepository private constructor(context: Context) {
             .putString(KEY_APP_LANGUAGE, s.appLanguage.name)
             .putBoolean(KEY_ENABLE_X, s.enableX)
             .putBoolean(KEY_ENABLE_XHS, s.enableXiaohongshu)
+            .putBoolean(KEY_ENABLE_REDDIT, s.enableReddit)
+            .putBoolean(KEY_ENABLE_THREADS, s.enableThreads)
+            .putBoolean(KEY_ENABLE_BLUESKY, s.enableBluesky)
+            .putBoolean(KEY_ENABLE_ZHIHU, s.enableZhihu)
             .putBoolean(KEY_ENABLE_SIM_OVERLAY, s.enableSimulatorOverlay)
             .putBoolean(KEY_ENABLE_MULTIMODAL, s.enableMultimodalScreenshot)
             .putBoolean(KEY_ENABLE_TOP_CAPSULE, s.enableTopCapsule)
@@ -104,6 +112,10 @@ class SettingsRepository private constructor(context: Context) {
         private const val KEY_APP_LANGUAGE = "app_language"
         private const val KEY_ENABLE_X = "enable_x"
         private const val KEY_ENABLE_XHS = "enable_xhs"
+        private const val KEY_ENABLE_REDDIT = "enable_reddit"
+        private const val KEY_ENABLE_THREADS = "enable_threads"
+        private const val KEY_ENABLE_BLUESKY = "enable_bluesky"
+        private const val KEY_ENABLE_ZHIHU = "enable_zhihu"
         private const val KEY_ENABLE_SIM_OVERLAY = "enable_sim_overlay"
         private const val KEY_ENABLE_MULTIMODAL = "enable_multimodal"
         private const val KEY_ENABLE_TOP_CAPSULE = "enable_top_capsule"

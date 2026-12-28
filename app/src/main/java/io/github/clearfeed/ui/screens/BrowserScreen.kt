@@ -13,6 +13,7 @@ import android.view.ViewGroup
 import android.view.Window
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -39,9 +40,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -77,6 +82,7 @@ import io.github.clearfeed.model.AppSettings
 import io.github.clearfeed.model.FilterVerdict
 import io.github.clearfeed.model.SocialPlatform
 import io.github.clearfeed.ui.i18n.ClearFeedStrings
+import io.github.clearfeed.ui.i18n.stringsFor
 import io.github.clearfeed.web.WebFeedInjector
 import io.github.clearfeed.web.WebFilterBridge
 import io.github.clearfeed.web.WebUrlPolicy
@@ -91,17 +97,21 @@ class ClearFeedBrowserState(
     private val verdictDb: VerdictCacheDatabase,
     private val filterPipeline: FilterPipeline,
     scope: CoroutineScope,
-    initialUrl: String
+    initialUrl: String? = null
 ) {
-    var currentUrl by mutableStateOf(initialUrl)
+    var currentUrl by mutableStateOf(initialUrl.orEmpty())
         private set
     var pageProgress by mutableIntStateOf(0)
         private set
     var isLoadingPage by mutableStateOf(false)
         private set
+    var isSwitchingSite by mutableStateOf(false)
+        private set
     var canGoBack by mutableStateOf(false)
         private set
-    var desktopMode by mutableStateOf(WebUrlPolicy.recommendedDesktopMode(initialUrl))
+    var desktopMode by mutableStateOf(initialUrl?.let { WebUrlPolicy.recommendedDesktopMode(it) } ?: false)
+        private set
+    var wideDesktopViewport by mutableStateOf(false)
         private set
     var isEvaluating by mutableStateOf(false)
         private set
@@ -178,6 +188,9 @@ class ClearFeedBrowserState(
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
                 pageProgress = newProgress
                 isLoadingPage = newProgress in 1..99
+                if (newProgress >= 50) {
+                    isSwitchingSite = false
+                }
             }
 
             override fun onCreateWindow(
@@ -267,23 +280,45 @@ class ClearFeedBrowserState(
                 lastError = null
             }
 
+            override fun onPageCommitVisible(view: WebView?, url: String?) {
+                super.onPageCommitVisible(view, url)
+                isSwitchingSite = false
+                applyDesktopViewportOverride(view, url ?: currentUrl)
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
+                isSwitchingSite = false
                 if (!url.isNullOrBlank()) currentUrl = url
                 canGoBack = view?.canGoBack() == true
                 runCatching { CookieManager.getInstance().flush() }
+                applyDesktopViewportOverride(view, url ?: currentUrl)
                 injectFilterScript(view)
+            }
+
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?
+            ) {
+                super.onReceivedError(view, request, error)
+                if (request?.isForMainFrame == true) {
+                    isSwitchingSite = false
+                }
             }
 
             override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
                 super.doUpdateVisitedHistory(view, url, isReload)
                 if (!url.isNullOrBlank()) currentUrl = url
                 canGoBack = view?.canGoBack() == true
+                applyDesktopViewportOverride(view, url ?: currentUrl)
                 injectFilterScript(view)
             }
         }
 
-        loadUrl(initialUrl)
+        if (!initialUrl.isNullOrBlank()) {
+            loadUrl(initialUrl)
+        }
     }
 
     private fun applyViewportSettings(target: WebSettings, isDesktop: Boolean) {
@@ -307,6 +342,16 @@ class ClearFeedBrowserState(
         applyViewportSettings(webView.settings, isDesktop)
     }
 
+    private fun applyDesktopViewportOverride(view: WebView? = webView, url: String? = currentUrl) {
+        if (!desktopMode) return
+        val isXhsAuth = WebUrlPolicy.detectPlatform(url) == SocialPlatform.XIAOHONGSHU &&
+            WebUrlPolicy.isAuthPage(url)
+        val script = WebFeedInjector.buildViewportOverrideScript(
+            forceWideDesktop = wideDesktopViewport || isXhsAuth
+        )
+        view?.evaluateJavascript(script, null)
+    }
+
     private fun dismissPopup() {
         val dialog = activePopupDialog
         val popup = activePopupWebView
@@ -317,13 +362,42 @@ class ClearFeedBrowserState(
     }
 
     fun loadSite(url: String) {
+        webView.stopLoading()
+        pageScannedCount = 0
+        pageFlaggedCount = 0
+        lastError = null
+        wideDesktopViewport = false
+        bridge.resetPageCounters()
+        isSwitchingSite = true
+        isLoadingPage = true
+        pageProgress = 10
+        applyViewportMode(WebUrlPolicy.recommendedDesktopMode(url))
+        currentUrl = url
+        webView.loadUrl(url)
+    }
+
+    fun openXiaohongshuLogin() {
+        webView.stopLoading()
         pageScannedCount = 0
         pageFlaggedCount = 0
         lastError = null
         bridge.resetPageCounters()
-        applyViewportMode(WebUrlPolicy.recommendedDesktopMode(url))
-        currentUrl = url
-        webView.loadUrl(url)
+        isSwitchingSite = true
+        isLoadingPage = true
+        pageProgress = 10
+        if (!desktopMode) {
+            applyViewportMode(true)
+        }
+        currentUrl = WebUrlPolicy.REDNOTE_LOGIN_URL
+        webView.loadUrl(WebUrlPolicy.REDNOTE_LOGIN_URL)
+    }
+
+    fun toggleWideDesktopViewport() {
+        if (!desktopMode) {
+            applyViewportMode(true)
+        }
+        wideDesktopViewport = !wideDesktopViewport
+        applyDesktopViewportOverride(webView, currentUrl)
     }
 
     fun reload() {
@@ -341,6 +415,7 @@ class ClearFeedBrowserState(
     }
 
     fun toggleDesktopMode() {
+        wideDesktopViewport = false
         applyViewportMode(!desktopMode)
         reload()
     }
@@ -349,11 +424,15 @@ class ClearFeedBrowserState(
         val liveUrl = webView.url?.takeIf { it.isNotBlank() } ?: currentUrl
         val plan = WebUrlPolicy.buildExternalAppLaunchPlan(liveUrl) ?: return false
 
-        val candidates = listOf(
-            Intent(Intent.ACTION_VIEW, Uri.parse(plan.primarySchemeUri)),
-            Intent(Intent.ACTION_VIEW, Uri.parse(plan.fallbackWebUrl)).setPackage(plan.targetPackage),
-            Intent(Intent.ACTION_VIEW, Uri.parse(plan.fallbackWebUrl))
-        )
+        val appLinkIntent = Intent(Intent.ACTION_VIEW, Uri.parse(plan.fallbackWebUrl)).setPackage(plan.targetPackage)
+        val schemeIntent = Intent(Intent.ACTION_VIEW, Uri.parse(plan.primarySchemeUri))
+        val browserFallbackIntent = Intent(Intent.ACTION_VIEW, Uri.parse(plan.fallbackWebUrl))
+
+        val candidates = if (plan.preferAppLink) {
+            listOf(appLinkIntent, schemeIntent, browserFallbackIntent)
+        } else {
+            listOf(schemeIntent, appLinkIntent, browserFallbackIntent)
+        }
 
         for (intent in candidates) {
             val launched = try {
@@ -367,7 +446,8 @@ class ClearFeedBrowserState(
             if (launched) return true
         }
 
-        Toast.makeText(activityContext, "未检测到已安装的官方 App", Toast.LENGTH_SHORT).show()
+        val toastText = stringsFor(settingsRepository.getCurrent().appLanguage).officialAppNotInstalledToast
+        Toast.makeText(activityContext, toastText, Toast.LENGTH_SHORT).show()
         return false
     }
 
@@ -406,7 +486,7 @@ fun rememberClearFeedBrowserState(
     settingsRepository: SettingsRepository,
     verdictDb: VerdictCacheDatabase,
     filterPipeline: FilterPipeline,
-    initialUrl: String = WebUrlPolicy.X_URL
+    initialUrl: String? = null
 ): ClearFeedBrowserState {
     val scope = rememberCoroutineScope()
     val state = remember(context.applicationContext) {
@@ -433,16 +513,31 @@ fun BrowserScreen(
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit
 ) {
     val context = LocalContext.current
-    val activePlatform = WebUrlPolicy.detectPlatform(browserState.currentUrl)
-    val isDetailPost = WebUrlPolicy.extractPostId(browserState.currentUrl) != null
+    val enabledPlatforms = settings.enabledBrowserPlatforms()
+    val activePlatform = if (browserState.currentUrl.isBlank()) {
+        enabledPlatforms.first()
+    } else {
+        WebUrlPolicy.detectPlatform(browserState.currentUrl)
+    }
+    val isDetailPost = browserState.currentUrl.isNotBlank() &&
+        WebUrlPolicy.extractPostId(browserState.currentUrl) != null
     var showToast by remember { mutableStateOf(false) }
     var dismissedHintKey by remember { mutableStateOf<String?>(null) }
+    var platformMenuExpanded by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        if (browserState.currentUrl.isBlank()) {
+            browserState.loadSite(WebUrlPolicy.defaultUrlFor(enabledPlatforms.first()))
+        }
+    }
 
     val loginHintText = when {
         activePlatform == SocialPlatform.X && WebUrlPolicy.isAuthPage(browserState.currentUrl) ->
             strings.loginHintX
         activePlatform == SocialPlatform.XIAOHONGSHU ->
             strings.loginHintXhs
+        activePlatform == SocialPlatform.ZHIHU ->
+            strings.loginHintZhihu
         else -> null
     }
     val loginHintKey = if (loginHintText != null) "${activePlatform.name}_${loginHintText.hashCode()}" else null
@@ -483,22 +578,115 @@ fun BrowserScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    FilterChip(
-                        selected = activePlatform == SocialPlatform.X,
-                        onClick = { browserState.loadSite(WebUrlPolicy.X_URL) },
-                        label = { Text("X", fontWeight = FontWeight.SemiBold, fontSize = 12.sp) }
-                    )
-                    FilterChip(
-                        selected = activePlatform == SocialPlatform.XIAOHONGSHU,
-                        onClick = { browserState.loadSite(WebUrlPolicy.XHS_URL) },
-                        label = {
-                            Text(
-                                SocialPlatform.XIAOHONGSHU.localizedShortLabel(strings.isZh),
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 12.sp
-                            )
+                    Box {
+                        Surface(
+                            onClick = { platformMenuExpanded = true },
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = activePlatform.localizedShortLabel(strings.isZh),
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.sp,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    maxLines = 1
+                                )
+                                Icon(
+                                    imageVector = Icons.Default.ArrowDropDown,
+                                    contentDescription = strings.switchPlatformDesc,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
-                    )
+
+                        DropdownMenu(
+                            expanded = platformMenuExpanded,
+                            onDismissRequest = { platformMenuExpanded = false }
+                        ) {
+                            enabledPlatforms.forEach { platform ->
+                                val isSelected = platform == activePlatform
+                                DropdownMenuItem(
+                                    text = {
+                                        Column {
+                                            Text(
+                                                text = platform.localizedName(strings.isZh),
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                style = MaterialTheme.typography.bodyMedium
+                                            )
+                                            Text(
+                                                text = WebUrlPolicy.hostLabelFor(platform),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    },
+                                    trailingIcon = if (isSelected) {
+                                        {
+                                            Icon(
+                                                imageVector = Icons.Default.Check,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    },
+                                    onClick = {
+                                        platformMenuExpanded = false
+                                        if (!isSelected || browserState.currentUrl.isBlank()) {
+                                            browserState.loadSite(WebUrlPolicy.defaultUrlFor(platform))
+                                        }
+                                    }
+                                )
+                            }
+                            if (activePlatform == SocialPlatform.XIAOHONGSHU) {
+                                HorizontalDivider()
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = strings.xhsLoginMenuTitle,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    },
+                                    onClick = {
+                                        platformMenuExpanded = false
+                                        browserState.openXiaohongshuLogin()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = strings.wideDesktopMenuTitle,
+                                            style = MaterialTheme.typography.bodyMedium
+                                        )
+                                    },
+                                    trailingIcon = if (browserState.wideDesktopViewport) {
+                                        {
+                                            Icon(
+                                                imageVector = Icons.Default.Check,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    },
+                                    onClick = {
+                                        platformMenuExpanded = false
+                                        browserState.toggleWideDesktopViewport()
+                                    }
+                                )
+                            }
+                        }
+                    }
 
                     Spacer(modifier = Modifier.weight(1f))
 
@@ -593,12 +781,15 @@ fun BrowserScreen(
         }
 
         if (loginHintText != null && loginHintKey != dismissedHintKey) {
+            val showXhsQuickActions = activePlatform == SocialPlatform.XIAOHONGSHU &&
+                !WebUrlPolicy.isAuthPage(browserState.currentUrl)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f))
                     .padding(horizontal = 10.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
                     text = loginHintText,
@@ -608,13 +799,25 @@ fun BrowserScreen(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
+                if (showXhsQuickActions) {
+                    CompactModeChip(
+                        label = strings.loginBtnChip,
+                        selected = true,
+                        onClick = { browserState.openXiaohongshuLogin() }
+                    )
+                    CompactModeChip(
+                        label = strings.widePcChip,
+                        selected = browserState.wideDesktopViewport,
+                        onClick = { browserState.toggleWideDesktopViewport() }
+                    )
+                }
                 IconButton(
                     onClick = { dismissedHintKey = loginHintKey },
                     modifier = Modifier.size(24.dp)
                 ) {
                     Icon(
                         Icons.Default.Close,
-                        contentDescription = "关闭提示",
+                        contentDescription = strings.closeDesc,
                         modifier = Modifier.size(14.dp),
                         tint = MaterialTheme.colorScheme.onSecondaryContainer
                     )
@@ -622,7 +825,7 @@ fun BrowserScreen(
             }
         }
 
-        // Main WebView Container + Floating Capsule Toast
+        // Main WebView Container + Clean Site-Switch Cover + Floating Capsule Toast
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             AndroidView(
                 factory = {
@@ -633,6 +836,27 @@ fun BrowserScreen(
                 },
                 modifier = Modifier.fillMaxSize()
             )
+
+            if (browserState.isSwitchingSite) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(32.dp))
+                        Text(
+                            text = strings.switchingPlatformLabel(activePlatform.localizedName(strings.isZh)),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
 
             androidx.compose.animation.AnimatedVisibility(
                 visible = showToast && browserState.toastVerdict != null,

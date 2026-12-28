@@ -57,12 +57,38 @@ data class WebFactCheckPayload(
 data class ExternalAppLaunchPlan(
     val primarySchemeUri: String,
     val fallbackWebUrl: String,
-    val targetPackage: String
+    val targetPackage: String,
+    val preferAppLink: Boolean = false
 )
 
 object WebUrlPolicy {
     const val X_URL = "https://x.com/home"
     const val XHS_URL = "https://www.xiaohongshu.com/explore"
+    const val REDNOTE_LOGIN_URL = "https://www.rednote.com/login?redirectPath=https%3A%2F%2Fwww.rednote.com%2Fexplore"
+    const val REDDIT_URL = "https://www.reddit.com/"
+    const val THREADS_URL = "https://www.threads.net/"
+    const val BLUESKY_URL = "https://bsky.app/"
+    const val ZHIHU_URL = "https://www.zhihu.com/"
+
+    fun defaultUrlFor(platform: SocialPlatform): String = when (platform) {
+        SocialPlatform.X -> X_URL
+        SocialPlatform.XIAOHONGSHU -> XHS_URL
+        SocialPlatform.REDDIT -> REDDIT_URL
+        SocialPlatform.THREADS -> THREADS_URL
+        SocialPlatform.BLUESKY -> BLUESKY_URL
+        SocialPlatform.ZHIHU -> ZHIHU_URL
+        SocialPlatform.SIMULATOR -> X_URL
+    }
+
+    fun hostLabelFor(platform: SocialPlatform): String = when (platform) {
+        SocialPlatform.X -> "x.com"
+        SocialPlatform.XIAOHONGSHU -> "xiaohongshu.com"
+        SocialPlatform.REDDIT -> "reddit.com"
+        SocialPlatform.THREADS -> "threads.net"
+        SocialPlatform.BLUESKY -> "bsky.app"
+        SocialPlatform.ZHIHU -> "zhihu.com"
+        SocialPlatform.SIMULATOR -> "clearfeed.local"
+    }
 
     private const val DESKTOP_CHROME_UA =
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -71,6 +97,11 @@ object WebUrlPolicy {
     private val AUTH_PATH_KEYWORDS = listOf(
         "/i/flow/",
         "/login",
+        "/signin",
+        "/signup",
+        "/register",
+        "/accounts/login",
+        "instagram.com/accounts",
         "/oauth",
         "/account/access",
         "accounts.google.com",
@@ -94,18 +125,31 @@ object WebUrlPolicy {
     }
 
     fun recommendedDesktopMode(url: String?): Boolean {
-        return detectPlatform(url) == SocialPlatform.XIAOHONGSHU
+        val platform = detectPlatform(url)
+        return platform == SocialPlatform.XIAOHONGSHU || platform == SocialPlatform.ZHIHU
     }
 
     private val XHS_NOTE_ID_REGEX = Regex("/(?:explore|discovery/item)/([a-zA-Z0-9]{16,32})")
     private val X_STATUS_ID_REGEX = Regex("/status/(\\d+)")
+    private val REDDIT_POST_ID_REGEX = Regex("/comments/([a-zA-Z0-9]+)")
+    private val THREADS_POST_ID_REGEX = Regex("/@[^/]+/post/([a-zA-Z0-9_-]+)")
+    private val BLUESKY_POST_ID_REGEX = Regex("/profile/[^/]+/post/([a-zA-Z0-9]+)")
+    private val ZHIHU_ANSWER_ID_REGEX = Regex("/answer/(\\d+)")
+    private val ZHIHU_ARTICLE_ID_REGEX = Regex("/p/(\\d+)")
+    private val ZHIHU_QUESTION_ID_REGEX = Regex("/question/(\\d+)")
 
     fun extractPostId(url: String?): String? {
         if (url.isNullOrBlank()) return null
         return when (detectPlatform(url)) {
             SocialPlatform.XIAOHONGSHU -> XHS_NOTE_ID_REGEX.find(url)?.groupValues?.getOrNull(1)
             SocialPlatform.X -> X_STATUS_ID_REGEX.find(url)?.groupValues?.getOrNull(1)
-            else -> null
+            SocialPlatform.REDDIT -> REDDIT_POST_ID_REGEX.find(url)?.groupValues?.getOrNull(1)
+            SocialPlatform.THREADS -> THREADS_POST_ID_REGEX.find(url)?.groupValues?.getOrNull(1)
+            SocialPlatform.BLUESKY -> BLUESKY_POST_ID_REGEX.find(url)?.groupValues?.getOrNull(1)
+            SocialPlatform.ZHIHU -> ZHIHU_ANSWER_ID_REGEX.find(url)?.groupValues?.getOrNull(1)
+                ?: ZHIHU_ARTICLE_ID_REGEX.find(url)?.groupValues?.getOrNull(1)
+                ?: ZHIHU_QUESTION_ID_REGEX.find(url)?.groupValues?.getOrNull(1)
+            SocialPlatform.SIMULATOR -> null
         }
     }
 
@@ -139,7 +183,50 @@ object WebUrlPolicy {
                     targetPackage = "com.twitter.android"
                 )
             }
-            else -> null
+            SocialPlatform.REDDIT -> {
+                val postId = extractPostId(trimmed)
+                val schemeUri = if (postId != null) {
+                    "reddit://www.reddit.com/comments/$postId"
+                } else {
+                    "reddit://www.reddit.com/"
+                }
+                ExternalAppLaunchPlan(
+                    primarySchemeUri = schemeUri,
+                    fallbackWebUrl = trimmed,
+                    targetPackage = "com.reddit.frontpage",
+                    preferAppLink = true
+                )
+            }
+            SocialPlatform.THREADS -> ExternalAppLaunchPlan(
+                primarySchemeUri = "barcelona://main",
+                fallbackWebUrl = trimmed,
+                targetPackage = "com.instagram.barcelona",
+                preferAppLink = true
+            )
+            SocialPlatform.BLUESKY -> ExternalAppLaunchPlan(
+                primarySchemeUri = "bluesky://",
+                fallbackWebUrl = trimmed,
+                targetPackage = "xyz.blueskyweb.app",
+                preferAppLink = true
+            )
+            SocialPlatform.ZHIHU -> {
+                val answerId = ZHIHU_ANSWER_ID_REGEX.find(trimmed)?.groupValues?.getOrNull(1)
+                val articleId = ZHIHU_ARTICLE_ID_REGEX.find(trimmed)?.groupValues?.getOrNull(1)
+                val questionId = ZHIHU_QUESTION_ID_REGEX.find(trimmed)?.groupValues?.getOrNull(1)
+                val schemeUri = when {
+                    answerId != null -> "zhihu://answer/$answerId"
+                    articleId != null -> "zhihu://articles/$articleId"
+                    questionId != null -> "zhihu://question/$questionId"
+                    else -> "zhihu://feed"
+                }
+                ExternalAppLaunchPlan(
+                    primarySchemeUri = schemeUri,
+                    fallbackWebUrl = trimmed,
+                    targetPackage = "com.zhihu.android",
+                    preferAppLink = false
+                )
+            }
+            SocialPlatform.SIMULATOR -> null
         }
     }
 
@@ -149,6 +236,10 @@ object WebUrlPolicy {
             lower.contains("xiaohongshu.com") ||
                 lower.contains("rednote.com") ||
                 lower.contains("xhslink.com") -> SocialPlatform.XIAOHONGSHU
+            lower.contains("reddit.com") || lower.contains("redd.it") -> SocialPlatform.REDDIT
+            lower.contains("threads.net") || lower.contains("threads.com") -> SocialPlatform.THREADS
+            lower.contains("bsky.app") -> SocialPlatform.BLUESKY
+            lower.contains("zhihu.com") -> SocialPlatform.ZHIHU
             lower.contains("x.com") || lower.contains("twitter.com") -> SocialPlatform.X
             else -> SocialPlatform.X
         }
@@ -184,7 +275,14 @@ object WebBridgeProtocol {
             val screenContext = runCatching { ScreenContext.valueOf(item.screenContext.uppercase()) }
                 .getOrDefault(ScreenContext.SINGLE_COLUMN_FEED)
             val author = item.author.trim().ifBlank {
-                if (platform == SocialPlatform.XIAOHONGSHU) "小红书用户" else "X 用户"
+                when (platform) {
+                    SocialPlatform.XIAOHONGSHU -> "小红书用户"
+                    SocialPlatform.REDDIT -> "Reddit User"
+                    SocialPlatform.THREADS -> "Threads User"
+                    SocialPlatform.BLUESKY -> "Bluesky User"
+                    SocialPlatform.ZHIHU -> "知乎用户"
+                    else -> "X 用户"
+                }
             }
             val hashBasis = item.postKey.trim().ifBlank { content }
             val hash = computePostHash(platform, author, hashBasis)
