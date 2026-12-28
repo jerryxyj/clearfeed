@@ -3,6 +3,7 @@
 [![Android CI](https://github.com/jerryxyj/clearfeed/actions/workflows/android-ci.yml/badge.svg)](https://github.com/jerryxyj/clearfeed/actions/workflows/android-ci.yml)
 [![Release](https://img.shields.io/github/v/release/jerryxyj/clearfeed?include_prereleases)](https://github.com/jerryxyj/clearfeed/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
+[![Get it on Obtainium](https://img.shields.io/badge/Obtainium-Get%20it%20on%20Obtainium-8a2be2?logo=android&logoColor=white)](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22io.github.clearfeed%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2Fjerryxyj%2Fclearfeed%22%2C%22author%22%3A%22jerryxyj%22%2C%22name%22%3A%22ClearFeed%22%7D)
 
 **English** | [简体中文](./README.zh-CN.md)
 
@@ -86,7 +87,7 @@ flowchart LR
 ## Quick Start
 
 1. **Download APK (Recommended)**
-   - Grab the latest **R8-shrunk `ClearFeed-v0.5.0.apk` (~2.7 MB)** (with `SHA256SUMS.txt`) from [GitHub Releases](https://github.com/jerryxyj/clearfeed/releases), or subscribe automatically with **[Obtainium](https://github.com/ImranR98/Obtainium)** using `https://github.com/jerryxyj/clearfeed`. Or build from source:
+   - Grab the latest **R8-shrunk `ClearFeed-v0.5.0.apk` (~2.7 MB)** (with `SHA256SUMS.txt`) from [GitHub Releases](https://github.com/jerryxyj/clearfeed/releases), or subscribe with one tap via **[Obtainium (Add ClearFeed)](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22io.github.clearfeed%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2Fjerryxyj%2Fclearfeed%22%2C%22author%22%3A%22jerryxyj%22%2C%22name%22%3A%22ClearFeed%22%7D)**. Or build from source:
    ```bash
    ./gradlew assembleRelease
    ```

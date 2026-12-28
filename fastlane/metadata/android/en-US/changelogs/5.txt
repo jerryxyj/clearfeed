@@ -1,0 +1,4 @@
+- New default Stealth Mode: hides ads on single-column feeds and calmly frosts flagged RedNote waterfall cards with concise filter reasons (tap to view/verify).
+- Added 0ms in-page JS verdict cache to eliminate scroll-back flicker and delay.
+- Added built-in browser multimodal image ad screening (Android 9+) for short-caption and image-only posts via Gemini vision.
+- One-time migration sets upgraded installs to Stealth Mode by default.

@@ -1,0 +1,30 @@
+ClearFeed is an open-source Android AI feed filter for X, Xiaohongshu / RedNote, Reddit, Threads, Bluesky, and Zhihu.
+
+Dual-Engine Architecture:
+- Built-in AI Clean Browser (no Accessibility permission required, works on corporate MDM devices) with dropdown platform switcher, per-platform visibility toggles, external app-hijack blocking, and one-tap handoff to official native apps.
+- Optional native Accessibility pass-through overlay for X and Xiaohongshu / RedNote.
+
+Zero-Distraction Stealth Mode (Default):
+- Hides ads and soft-ads on single-column feeds (X, Reddit, Threads, Bluesky, Zhihu).
+- Turns flagged RedNote / Xiaohongshu waterfall cards into calm frosted placeholders showing the concise filter reason and tap-to-view or verify hint.
+- Uses an in-page 0ms JS verdict cache to eliminate scroll-back flicker.
+- Switch between Stealth, Minimal Mask, Corner Badge, or Top Capsule anytime.
+
+3-Tier Filter Funnel & Multimodal Screening:
+- L1 Local Rules (0ms, free): catches native promoted labels, referral spam, private-chat diversion bait, and custom keywords.
+- L2 Batched LLM Screening: uses Gemini (default gemini-3.5-flash-lite) or any OpenAI-compatible endpoint (e.g. DeepSeek, Ollama) with structured JSON output.
+- Built-in multimodal image ad screening (Android 9+) inspects cover images on short-caption or image-only posts via Gemini vision.
+- L3 Live Fact-Checking: tap Verify on suspected misinformation to run Google Search grounded checks via gemini-helium.
+
+Extra Features:
+- Local SQLite verdict cache and repeat promo author auto-blocking.
+- Real API token usage and estimated cost tracking.
+- Shareable JSON Rule Packs with 3 built-in starter presets (API keys are never exported).
+- In-app English and Simplified Chinese language switcher.
+- Built-in simulator and GitHub Releases update checker.
+
+Privacy & BYOK:
+- 100% open source (MIT License) with zero backend servers.
+- Bring Your Own Key: API keys stay strictly in local app storage.
+- Never modifies or patches official apps, and uses no VPN or HTTPS MITM interception.
+- Sends "store": false on Gemini Interactions API requests.
