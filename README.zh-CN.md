@@ -6,15 +6,15 @@
 
 [English](./README.md) | **简体中文**
 
-> 面向 **X (`x.com` / `com.twitter.android`)** 与 **小红书 (`xiaohongshu.com` / `com.xingin.xhs`)** 的开源 Android AI 净化工具。  
-> 提供 **双引擎模式**：**内置 AI 净化浏览器（免无障碍 · 支持企业托管设备，网页 DOM 直接折叠）** + **原生无障碍穿透式微悬浮层（可选）**。
+> 面向 **X (`x.com`)**、**小红书 / RedNote (`xiaohongshu.com` / `rednote.com`)**、**Reddit (`reddit.com`)**、**Threads (`threads.net`)**、**Bluesky (`bsky.app`)** 与 **知乎 (`zhihu.com`)** 的开源 Android AI 净化工具。  
+> 提供 **双引擎模式**：**内置 AI 净化浏览器（免无障碍 · 支持企业托管设备，网页 DOM 直接折叠）** + **原生无障碍穿透式微悬浮层（可选，X 与小红书）**。
 
 ---
 
 ## 核心特性
 
 - **双引擎自由选择（兼容企业 MDM 策略）**
-  - **内置 AI 净化浏览器（免无障碍 · 推荐）**：直接内嵌 `WebView` 打开 X 与小红书（自动识别 `xiaohongshu.com` 与海外重定向域名 `rednote.com`）网页版，通过 JS 注入监听信息流并在 DOM 层直接**折叠广告/软广**或打上**内联角标**；支持一键切换手机版/PC版 UA、拦截第三方 App 深链劫持，并提供顶栏 **`原App↗`** 按钮一键跳转官方 App 评论，完全不需要无障碍或悬浮窗权限。
+  - **内置 AI 净化浏览器（免无障碍 · 推荐）**：支持 **6 大平台** —— **X**、**小红书 / RedNote**（自动识别 `xiaohongshu.com` / `rednote.com`，提供一键 **`去登录`** 与 **`宽屏`** 侧栏视口切换）、**Reddit**（兼容 Shadow DOM）、**Threads**、**Bluesky** 与 **知乎**（默认 PC 网页版避开下载 App 弹窗）；采用懒加载 + **顶部下拉平台切换器**、首页可自定义隐藏不用的平台、拦截第三方 App 劫持，并支持全部 6 平台 **`原App↗`** 一键跳转官方客户端详情页。
   - **原生无障碍穿透式微悬浮（可选）**：所有悬浮角标与半透明遮罩均启用 `FLAG_NOT_TOUCHABLE`（点击与滑动直接穿透至底层 App）；滑动立即隐藏贴合层，停顿 `220ms` 后再渲染。
 - **双模式自由切换**
   - **顶部灵动岛胶囊提醒**：在状态栏下方轻量滑出原因提示，特别适合小红书笔记详情页；命中疑似谣言时提供「`🔍 核查`」按钮触发联网事实核查。
@@ -62,14 +62,14 @@ flowchart LR
 ## 快速开始
 
 1. **直接下载 APK（推荐）**
-   - 前往 [GitHub Releases](https://github.com/jerryxyj/clearfeed/releases) 下载最新版 `ClearFeed-v0.2.0-debug.apk`（附带 `SHA256SUMS.txt` 校验文件），或自行从源码构建：
+   - 前往 [GitHub Releases](https://github.com/jerryxyj/clearfeed/releases) 下载最新版 `ClearFeed-v0.3.0-debug.apk`（附带 `SHA256SUMS.txt` 校验文件），或自行从源码构建：
    ```bash
    ./gradlew assembleDebug
    ```
    源码构建产物路径：`app/build/outputs/apk/debug/app-debug.apk`
 2. **安装到 Android 手机**（Android 9 / API 28+，纯图看图鉴广需 Android 11+）
    ```bash
-   adb install -r ClearFeed-v0.2.0-debug.apk
+   adb install -r ClearFeed-v0.3.0-debug.apk
    ```
 3. **填写 API Key**
    - 前往「设置」页面，选择 **Gemini API**（默认 `gemini-3.5-flash-lite` + `gemini-helium`）或 **OpenAI 兼容接口**（如 DeepSeek），填入 Key 后点击「测试 API 连接」。
@@ -96,7 +96,7 @@ interface PlatformAdapter {
 }
 ```
 
-欢迎提交 PR 适配 **知乎、微博、Threads、Reddit、B站动态** 等平台！
+欢迎提交 PR 适配 **微博、B站动态、Instagram、Mastodon** 及更多原生 `PlatformAdapter`！
 
 ---
 
@@ -112,7 +112,7 @@ interface PlatformAdapter {
 
 ## 免责声明（Disclaimer）
 
-- 本项目为独立开源工具，与 **X Corp.**、**小红书 / RedNote**、**Google**、**OpenAI** 等公司无任何官方关联或背书。
+- 本项目为独立开源工具，与 **X Corp.**、**小红书 / RedNote**、**Reddit**、**Meta (Threads)**、**Bluesky**、**知乎**、**Google**、**OpenAI** 等公司无任何官方关联或背书。
 - 本项目不破解或修改任何官方客户端，不提供绕过平台访问控制的手段（例如评论等受平台限制的操作需通过 **`原App↗`** 在官方客户端内完成）。
 - 本项目采用 **BYOK（自带 API Key）** 模式，不含任何中间服务器；使用者需自行保管 API Key，并遵守对应平台与模型服务商的服务条款。
 

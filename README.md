@@ -6,15 +6,15 @@
 
 **English** | [简体中文](./README.zh-CN.md)
 
-> An open-source Android AI filter for **X (`x.com` / `com.twitter.android`)** and **Xiaohongshu / RedNote (`xiaohongshu.com` / `rednote.com` / `com.xingin.xhs`)**.  
-> Built with a **dual-engine architecture**: a **Built-in AI Clean Browser (zero Accessibility permissions, works on corporate MDM devices)** + an **Optional Native Accessibility Pass-Through Overlay**.
+> An open-source Android AI filter for **X (`x.com`)**, **Xiaohongshu / RedNote (`xiaohongshu.com` / `rednote.com`)**, **Reddit (`reddit.com`)**, **Threads (`threads.net`)**, **Bluesky (`bsky.app`)**, and **Zhihu (`zhihu.com`)**.  
+> Built with a **dual-engine architecture**: a **Built-in AI Clean Browser (zero Accessibility permissions, works on corporate MDM devices)** + an **Optional Native Accessibility Pass-Through Overlay** (for X & RedNote).
 
 ---
 
 ## Key Features
 
 - **Dual-Engine Design (Corporate MDM Friendly)**
-  - **Built-in AI Clean Browser (No Accessibility Needed · Recommended)**: Loads X (mobile web) and Xiaohongshu / RedNote (auto-detected `xiaohongshu.com` & `rednote.com`, desktop web with pinch-to-zoom for web login) inside an embedded `WebView`. Injects lightweight DOM scripts to **collapse ads/soft-ads directly in the feed** or display compact inline badges, blocks external app-hijack deep links, and includes a one-tap **`原App↗` (Open in Official App)** button for commenting directly in the native client.
+  - **Built-in AI Clean Browser (No Accessibility Needed · Recommended)**: Supports **6 platforms** — **X**, **Xiaohongshu / RedNote** (`xiaohongshu.com` / `rednote.com`), **Reddit** (with Shadow-DOM-safe overlays), **Threads**, **Bluesky**, and **Zhihu** (auto Desktop PC mode to avoid mobile app walls) — with lazy-loading, a clean **dropdown platform switcher**, per-platform visibility toggles, one-tap RedNote **Login / Wide PC Viewport** controls, external app-hijack blocking, and one-tap **`App↗` (`原App↗`)** deep-link handoff to official native apps.
   - **Native Accessibility Pass-Through Overlay (Optional)**: All anchored badges and translucent collapse masks use `FLAG_NOT_TOUCHABLE` so scrolling and taps pass straight through to the underlying app. Overlays clear immediately on scroll and re-render `220ms` after pausing.
 - **Flexible Display Modes**
   - **Top Dynamic-Island Capsule**: Compact top notification pill ideal for post detail pages, with an interactive **`🔍 Fact-Check`** action when suspected misinformation is detected.
@@ -62,14 +62,14 @@ flowchart LR
 ## Quick Start
 
 1. **Download APK (Recommended)**
-   - Grab the latest `ClearFeed-v0.2.0-debug.apk` (with `SHA256SUMS.txt`) from [GitHub Releases](https://github.com/jerryxyj/clearfeed/releases), or build from source:
+   - Grab the latest `ClearFeed-v0.3.0-debug.apk` (with `SHA256SUMS.txt`) from [GitHub Releases](https://github.com/jerryxyj/clearfeed/releases), or build from source:
    ```bash
    ./gradlew assembleDebug
    ```
    Source build output: `app/build/outputs/apk/debug/app-debug.apk`
 2. **Install on Android** (Android 9 / API 28+; optional screenshot check requires Android 11+)
    ```bash
-   adb install -r ClearFeed-v0.2.0-debug.apk
+   adb install -r ClearFeed-v0.3.0-debug.apk
    ```
 3. **Configure Your API Key (BYOK)**
    - Open the **Settings** tab, choose **Gemini API** (default `gemini-3.5-flash-lite` + `gemini-helium`) or an **OpenAI-compatible API** (e.g. DeepSeek), enter your key, and tap **Test API Connection**.
@@ -96,7 +96,7 @@ interface PlatformAdapter {
 }
 ```
 
-Contributions for **Threads, Reddit, Zhihu, Weibo, Bilibili**, and other platforms are welcome!
+Contributions for **Weibo, Bilibili, Instagram, Mastodon**, and native `PlatformAdapter` support are welcome!
 
 ---
 
@@ -112,7 +112,7 @@ This project uses the following open-source libraries (all **Apache License 2.0*
 
 ## Disclaimer
 
-- ClearFeed is an independent open-source project and is **not** affiliated with or endorsed by **X Corp.**, **Xiaohongshu / RedNote**, **Google**, or **OpenAI**.
+- ClearFeed is an independent open-source project and is **not** affiliated with or endorsed by **X Corp.**, **Xiaohongshu / RedNote**, **Reddit**, **Meta (Threads)**, **Bluesky**, **Zhihu**, **Google**, or **OpenAI**.
 - It does not tamper with official apps or bypass platform access controls (platform-restricted actions such as commenting on RedNote web are handed off to the official app via **`原App↗`**).
 - ClearFeed operates strictly in **BYOK (Bring Your Own Key)** mode with no intermediary server. Users are responsible for securing their API keys and complying with all applicable platform and model-provider Terms of Service.
 
