@@ -34,6 +34,18 @@ class SettingsRepository private constructor(context: Context) {
             LlmProvider.valueOf(prefs.getString(KEY_LLM_PROVIDER, LlmProvider.GEMINI.name) ?: LlmProvider.GEMINI.name)
         }.getOrDefault(LlmProvider.GEMINI)
 
+        if (!prefs.getBoolean(KEY_STEALTH_DEFAULT_MIGRATED, false)) {
+            val storedMode = prefs.getString(KEY_ANCHORED_MODE, null)
+            val editor = prefs.edit().putBoolean(KEY_STEALTH_DEFAULT_MIGRATED, true)
+            if (storedMode == null ||
+                storedMode == AnchoredOverlayMode.BADGE.name ||
+                storedMode == AnchoredOverlayMode.MASK.name
+            ) {
+                editor.putString(KEY_ANCHORED_MODE, AnchoredOverlayMode.STEALTH.name)
+            }
+            editor.apply()
+        }
+
         val anchoredMode = runCatching {
             AnchoredOverlayMode.valueOf(
                 prefs.getString(KEY_ANCHORED_MODE, AnchoredOverlayMode.STEALTH.name)
@@ -124,6 +136,7 @@ class SettingsRepository private constructor(context: Context) {
         private const val KEY_ENABLE_TOP_CAPSULE = "enable_top_capsule"
         private const val KEY_TOP_CAPSULE_DURATION_MS = "top_capsule_duration_ms"
         private const val KEY_ANCHORED_MODE = "anchored_mode"
+        private const val KEY_STEALTH_DEFAULT_MIGRATED = "migrated_stealth_default_v5"
         private const val KEY_ENABLE_FACT_CHECK_BTN = "enable_fact_check_btn"
         private const val KEY_ENABLE_AUTO_SWIPE = "enable_auto_swipe"
         private const val KEY_ENABLE_AUTHOR_AUTO_BLOCK = "enable_author_auto_block"

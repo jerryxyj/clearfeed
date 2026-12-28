@@ -363,7 +363,8 @@ class WebBridgeProtocolTest {
 
         val script = WebFeedInjector.buildBootstrapScript("STEALTH", true, isZh = true)
         assertTrue(script.contains(".cf-stealth-hidden"))
-        assertTrue(script.contains(".cf-xhs-ghost-blur"))
+        assertTrue(script.contains("data-cf-stealth-hidden"))
+        assertTrue(script.contains("data-cf-ghost"))
         assertTrue(script.contains(".cf-xhs-ghost-tap-shield"))
         assertTrue(script.contains("extractPrimaryImageUrl"))
         assertTrue(script.contains("SUSPECTED_MISINFO"))

@@ -93,11 +93,13 @@ object WebFeedInjector {
     style.id = 'clearfeed-styles';
     style.textContent = [
       '.cf-hidden-content { display: none !important; }',
-      '.cf-stealth-hidden { display: none !important; }',
+      '.cf-stealth-hidden, [data-cf-stealth-hidden="1"] { display: none !important; }',
       '.cf-xhs-card-flagged { border-radius: 12px !important; box-sizing: border-box !important; }',
       '.cf-xhs-soft-dim { opacity: 0.78 !important; transition: opacity 0.15s ease; }',
       '.cf-xhs-dimmed { opacity: 0.08 !important; filter: blur(6px) !important; pointer-events: none !important; }',
       '.cf-xhs-ghost-blur { filter: blur(14px) grayscale(95%) !important; opacity: 0.14 !important; pointer-events: none !important; transition: opacity 0.2s ease, filter 0.2s ease; }',
+      '[data-cf-ghost="1"] { position: relative !important; box-shadow: none !important; border: none !important; }',
+      '[data-cf-ghost="1"] > *:not(.cf-xhs-ghost-tap-shield):not(.cf-xhs-ghost-pill) { opacity: 0.10 !important; filter: blur(16px) grayscale(100%) !important; pointer-events: none !important; transition: opacity 0.2s ease, filter 0.2s ease; }',
       '.cf-xhs-ghost-tap-shield { position: absolute; inset: 0; z-index: 25; background: transparent; cursor: pointer; border-radius: 12px; }',
       '.cf-xhs-ghost-pill {',
       '  position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 26;',
@@ -731,6 +733,8 @@ object WebFeedInjector {
     for (var g = 0; g < ghosted.length; g++) {
       ghosted[g].classList.remove('cf-xhs-ghost-blur');
     }
+    el.removeAttribute('data-cf-ghost');
+    el.removeAttribute('data-cf-stealth-hidden');
     el.classList.remove('cf-hidden-content', 'cf-stealth-hidden', 'cf-xhs-card-flagged', 'cf-x-tweet-flagged', 'cf-feed-flagged');
     el.style.boxShadow = '';
     el.style.borderLeft = '';
@@ -753,16 +757,14 @@ object WebFeedInjector {
     var usesShadowHost = !!el.shadowRoot && !isXhsMasonryCard;
 
     // Style 1: Zero-distraction STEALTH mode for ads / soft-ads / affiliate bait
+    var isXhsDetail = el.getAttribute('data-cf-kind') === 'xhs-detail';
     if (isStealth && !isMisinfo) {
       if (!state.expandedById[domId]) {
         if (isXhsMasonryCard) {
           if (getComputedStyle(el).position === 'static') {
             el.style.position = 'relative';
           }
-          var gChildren = el.children;
-          for (var gc = 0; gc < gChildren.length; gc++) {
-            gChildren[gc].classList.add('cf-xhs-ghost-blur');
-          }
+          el.setAttribute('data-cf-ghost', '1');
           if (!state.ghostMenuById[domId]) {
             var shield = document.createElement('div');
             shield.className = 'cf-xhs-ghost-tap-shield';
@@ -821,7 +823,8 @@ object WebFeedInjector {
             el.insertBefore(pill, el.firstChild);
           }
           return;
-        } else {
+        } else if (!isXhsDetail) {
+          el.setAttribute('data-cf-stealth-hidden', '1');
           el.classList.add('cf-stealth-hidden');
           return;
         }
@@ -834,7 +837,7 @@ object WebFeedInjector {
       if (getComputedStyle(el).position === 'static') {
         el.style.position = 'relative';
       }
-      if (!isStealth || isMisinfo) {
+      if ((state.mode === 'BADGE' || isMisinfo) && !(isStealth && !isMisinfo)) {
         el.classList.add('cf-xhs-card-flagged');
         el.style.boxShadow = '0 0 0 2.5px ' + verdict.accentColor;
       }
@@ -852,7 +855,7 @@ object WebFeedInjector {
     } else if (usesShadowHost) {
       if (isCollapsed) {
         el.classList.add('cf-hidden-content');
-      } else {
+      } else if (!(isStealth && !isMisinfo)) {
         el.classList.add('cf-feed-flagged');
         el.style.borderLeft = '3px solid ' + verdict.accentColor;
       }
@@ -861,6 +864,8 @@ object WebFeedInjector {
       for (var i = 0; i < children.length; i++) {
         children[i].classList.add('cf-hidden-content');
       }
+    } else if (isStealth && !isMisinfo) {
+      // Quiet muted bar on detail view without bright orange highlight
     } else if (isXHost()) {
       el.classList.add('cf-x-tweet-flagged');
       el.style.borderLeft = '3px solid ' + verdict.accentColor;
@@ -873,9 +878,9 @@ object WebFeedInjector {
     if (isXhsMasonryCard) {
       bar.className = isCollapsed ? 'cf-xhs-mask-overlay' : 'cf-xhs-badge-overlay';
     } else {
-      bar.className = isCollapsed ? 'cf-collapsed-bar' : 'cf-badge-bar';
+      bar.className = (isCollapsed || (isStealth && !isMisinfo)) ? 'cf-collapsed-bar' : 'cf-badge-bar';
     }
-    if (!isCollapsed) {
+    if (!isCollapsed && !(isStealth && !isMisinfo)) {
       bar.style.borderColor = verdict.accentColor;
     }
 
@@ -1018,6 +1023,7 @@ object WebFeedInjector {
   window.__clearFeedSetConfig = function(mode, enabled, isZh) {
     state.mode = mode;
     state.enabled = !!enabled;
+    state.ghostMenuById = {};
     if (typeof isZh === 'boolean') {
       state.isZh = isZh;
     }
