@@ -1,0 +1,692 @@
+package io.github.clearfeed.ui.screens
+
+import android.annotation.SuppressLint
+import android.app.Dialog
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Message
+import android.view.ViewGroup
+import android.view.Window
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import io.github.clearfeed.data.SettingsRepository
+import io.github.clearfeed.data.VerdictCacheDatabase
+import io.github.clearfeed.filter.FilterPipeline
+import io.github.clearfeed.model.AnchoredOverlayMode
+import io.github.clearfeed.model.AppSettings
+import io.github.clearfeed.model.FilterVerdict
+import io.github.clearfeed.model.SocialPlatform
+import io.github.clearfeed.web.WebFeedInjector
+import io.github.clearfeed.web.WebFilterBridge
+import io.github.clearfeed.web.WebUrlPolicy
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
+
+@Stable
+class ClearFeedBrowserState(
+    context: Context,
+    private val settingsRepository: SettingsRepository,
+    private val verdictDb: VerdictCacheDatabase,
+    private val filterPipeline: FilterPipeline,
+    scope: CoroutineScope,
+    initialUrl: String
+) {
+    var currentUrl by mutableStateOf(initialUrl)
+        private set
+    var pageProgress by mutableIntStateOf(0)
+        private set
+    var isLoadingPage by mutableStateOf(false)
+        private set
+    var canGoBack by mutableStateOf(false)
+        private set
+    var desktopMode by mutableStateOf(WebUrlPolicy.recommendedDesktopMode(initialUrl))
+        private set
+    var isEvaluating by mutableStateOf(false)
+        private set
+    var pageScannedCount by mutableIntStateOf(0)
+        private set
+    var pageFlaggedCount by mutableIntStateOf(0)
+        private set
+    var lastError by mutableStateOf<String?>(null)
+        private set
+    var toastVerdict by mutableStateOf<FilterVerdict?>(null)
+    var toastToken by mutableIntStateOf(0)
+        private set
+
+    private val defaultUa: String = WebSettings.getDefaultUserAgent(context)
+    private var activePopupDialog: Dialog? = null
+    private var activePopupWebView: WebView? = null
+
+    init {
+        val isDebuggable = (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        if (isDebuggable) {
+            WebView.setWebContentsDebuggingEnabled(true)
+        }
+    }
+
+    private val bridge = WebFilterBridge(
+        webViewProvider = { webView },
+        urlProvider = { currentUrl },
+        filterPipeline = filterPipeline,
+        settingsRepository = settingsRepository,
+        verdictDb = verdictDb,
+        scope = scope,
+        onEvaluatingChange = { isEvaluating = it },
+        onFlaggedItem = { verdict ->
+            toastVerdict = verdict
+            toastToken++
+        },
+        onPageScannedDelta = { delta ->
+            pageScannedCount += delta
+        },
+        onPageFlaggedDelta = { delta ->
+            pageFlaggedCount += delta
+        },
+        onError = { msg ->
+            lastError = msg
+        }
+    )
+
+    @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
+    val webView: WebView = WebView(context).apply {
+        layoutParams = ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        )
+        isFocusable = true
+        isFocusableInTouchMode = true
+
+        val cookieManager = CookieManager.getInstance()
+        cookieManager.setAcceptCookie(true)
+        cookieManager.setAcceptThirdPartyCookies(this, true)
+
+        settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            mediaPlaybackRequiresUserGesture = false
+            javaScriptCanOpenWindowsAutomatically = true
+            setSupportMultipleWindows(true)
+            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            applyViewportSettings(this, desktopMode)
+        }
+
+        addJavascriptInterface(bridge, "ClearFeedBridge")
+
+        webChromeClient = object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                pageProgress = newProgress
+                isLoadingPage = newProgress in 1..99
+            }
+
+            override fun onCreateWindow(
+                view: WebView?,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: Message?
+            ): Boolean {
+                val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                dismissPopup()
+
+                val popup = WebView(context).apply {
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    isFocusable = true
+                    isFocusableInTouchMode = true
+                    settings.apply {
+                        javaScriptEnabled = true
+                        domStorageEnabled = true
+                        javaScriptCanOpenWindowsAutomatically = true
+                        userAgentString = this@ClearFeedBrowserState.webView.settings.userAgentString
+                        mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                        useWideViewPort = true
+                        loadWithOverviewMode = desktopMode
+                    }
+                    CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                    webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(
+                            popupView: WebView?,
+                            request: WebResourceRequest?
+                        ): Boolean {
+                            return WebUrlPolicy.shouldBlockNavigation(request?.url?.toString())
+                        }
+                    }
+                    webChromeClient = object : WebChromeClient() {
+                        override fun onCloseWindow(window: WebView?) {
+                            dismissPopup()
+                        }
+                    }
+                }
+
+                val dialog = Dialog(context).apply {
+                    requestWindowFeature(Window.FEATURE_NO_TITLE)
+                    setContentView(popup)
+                    setOnDismissListener {
+                        if (activePopupWebView === popup) {
+                            runCatching { popup.destroy() }
+                            activePopupWebView = null
+                            activePopupDialog = null
+                        }
+                    }
+                    window?.setLayout(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        (context.resources.displayMetrics.heightPixels * 0.85f).toInt()
+                    )
+                }
+
+                activePopupDialog = dialog
+                activePopupWebView = popup
+                runCatching { dialog.show() }
+
+                transport.webView = popup
+                resultMsg.sendToTarget()
+                return true
+            }
+
+            override fun onCloseWindow(window: WebView?) {
+                dismissPopup()
+            }
+        }
+
+        webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): Boolean {
+                val target = request?.url?.toString()
+                return WebUrlPolicy.shouldBlockNavigation(target)
+            }
+
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                super.onPageStarted(view, url, favicon)
+                if (!url.isNullOrBlank()) currentUrl = url
+                canGoBack = view?.canGoBack() == true
+                lastError = null
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                if (!url.isNullOrBlank()) currentUrl = url
+                canGoBack = view?.canGoBack() == true
+                runCatching { CookieManager.getInstance().flush() }
+                injectFilterScript(view)
+            }
+
+            override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                super.doUpdateVisitedHistory(view, url, isReload)
+                if (!url.isNullOrBlank()) currentUrl = url
+                canGoBack = view?.canGoBack() == true
+                injectFilterScript(view)
+            }
+        }
+
+        loadUrl(initialUrl)
+    }
+
+    private fun applyViewportSettings(target: WebSettings, isDesktop: Boolean) {
+        target.userAgentString = WebUrlPolicy.sanitizeUserAgent(defaultUa, isDesktop)
+        target.useWideViewPort = true
+        if (isDesktop) {
+            target.loadWithOverviewMode = true
+            target.setSupportZoom(true)
+            target.builtInZoomControls = true
+            target.displayZoomControls = false
+        } else {
+            target.loadWithOverviewMode = false
+            target.setSupportZoom(false)
+            target.builtInZoomControls = false
+            target.displayZoomControls = false
+        }
+    }
+
+    private fun applyViewportMode(isDesktop: Boolean) {
+        desktopMode = isDesktop
+        applyViewportSettings(webView.settings, isDesktop)
+    }
+
+    private fun dismissPopup() {
+        val dialog = activePopupDialog
+        val popup = activePopupWebView
+        activePopupDialog = null
+        activePopupWebView = null
+        runCatching { dialog?.dismiss() }
+        runCatching { popup?.destroy() }
+    }
+
+    fun loadSite(url: String) {
+        pageScannedCount = 0
+        pageFlaggedCount = 0
+        lastError = null
+        bridge.resetPageCounters()
+        applyViewportMode(WebUrlPolicy.recommendedDesktopMode(url))
+        currentUrl = url
+        webView.loadUrl(url)
+    }
+
+    fun reload() {
+        pageScannedCount = 0
+        pageFlaggedCount = 0
+        lastError = null
+        bridge.resetPageCounters()
+        webView.reload()
+    }
+
+    fun goBack() {
+        if (webView.canGoBack()) {
+            webView.goBack()
+        }
+    }
+
+    fun toggleDesktopMode() {
+        applyViewportMode(!desktopMode)
+        reload()
+    }
+
+    fun openInOfficialApp(activityContext: Context): Boolean {
+        val liveUrl = webView.url?.takeIf { it.isNotBlank() } ?: currentUrl
+        val plan = WebUrlPolicy.buildExternalAppLaunchPlan(liveUrl) ?: return false
+
+        val candidates = listOf(
+            Intent(Intent.ACTION_VIEW, Uri.parse(plan.primarySchemeUri)),
+            Intent(Intent.ACTION_VIEW, Uri.parse(plan.fallbackWebUrl)).setPackage(plan.targetPackage),
+            Intent(Intent.ACTION_VIEW, Uri.parse(plan.fallbackWebUrl))
+        )
+
+        for (intent in candidates) {
+            val launched = try {
+                activityContext.startActivity(intent)
+                true
+            } catch (_: ActivityNotFoundException) {
+                false
+            } catch (_: SecurityException) {
+                false
+            }
+            if (launched) return true
+        }
+
+        Toast.makeText(activityContext, "未检测到已安装的官方 App", Toast.LENGTH_SHORT).show()
+        return false
+    }
+
+    fun syncOverlayMode(mode: AnchoredOverlayMode) {
+        val enabled = mode != AnchoredOverlayMode.OFF
+        val script = WebFeedInjector.buildConfigUpdateScript(mode.name, enabled)
+        webView.evaluateJavascript(script, null)
+    }
+
+    fun injectFilterScript(view: WebView? = webView) {
+        if (WebUrlPolicy.isAuthPage(currentUrl)) return
+        val mode = settingsRepository.getCurrent().anchoredOverlayMode
+        val enabled = mode != AnchoredOverlayMode.OFF
+        val script = WebFeedInjector.buildBootstrapScript(mode.name, enabled)
+        view?.evaluateJavascript(script, null)
+    }
+
+    fun destroy() {
+        dismissPopup()
+        runCatching {
+            webView.stopLoading()
+            webView.removeJavascriptInterface("ClearFeedBridge")
+            webView.destroy()
+        }
+    }
+}
+
+@Composable
+fun rememberClearFeedBrowserState(
+    context: Context,
+    settingsRepository: SettingsRepository,
+    verdictDb: VerdictCacheDatabase,
+    filterPipeline: FilterPipeline,
+    initialUrl: String = WebUrlPolicy.X_URL
+): ClearFeedBrowserState {
+    val scope = rememberCoroutineScope()
+    val state = remember(context.applicationContext) {
+        ClearFeedBrowserState(
+            context = context,
+            settingsRepository = settingsRepository,
+            verdictDb = verdictDb,
+            filterPipeline = filterPipeline,
+            scope = scope,
+            initialUrl = initialUrl
+        )
+    }
+    DisposableEffect(state) {
+        onDispose { state.destroy() }
+    }
+    return state
+}
+
+@Composable
+fun BrowserScreen(
+    browserState: ClearFeedBrowserState,
+    settings: AppSettings,
+    onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit
+) {
+    val context = LocalContext.current
+    val activePlatform = WebUrlPolicy.detectPlatform(browserState.currentUrl)
+    val isDetailPost = WebUrlPolicy.extractPostId(browserState.currentUrl) != null
+    var showToast by remember { mutableStateOf(false) }
+    var dismissedHintKey by remember { mutableStateOf<String?>(null) }
+
+    val loginHintText = when {
+        activePlatform == SocialPlatform.X && WebUrlPolicy.isAuthPage(browserState.currentUrl) ->
+            "💡 X 登录请使用账号/邮箱 + 密码（Google 快捷登录受 WebView 安全策略限制）"
+        activePlatform == SocialPlatform.XIAOHONGSHU ->
+            "💡 小红书已自动切为 PC 网页版，支持双指缩放并用「手机号 + 验证码」直接登录"
+        else -> null
+    }
+    val loginHintKey = if (loginHintText != null) "${activePlatform.name}_${loginHintText.hashCode()}" else null
+
+    BackHandler(enabled = browserState.canGoBack) {
+        browserState.goBack()
+    }
+
+    LaunchedEffect(settings.anchoredOverlayMode) {
+        browserState.syncOverlayMode(settings.anchoredOverlayMode)
+    }
+
+    LaunchedEffect(browserState.toastToken) {
+        if (browserState.toastToken > 0 && browserState.toastVerdict != null && settings.enableTopCapsule) {
+            showToast = true
+            delay(settings.topCapsuleDurationMs.coerceIn(1500L, 4500L))
+            showToast = false
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .imePadding()
+    ) {
+        // Compact Top Toolbar
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 2.dp
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    FilterChip(
+                        selected = activePlatform == SocialPlatform.X,
+                        onClick = { browserState.loadSite(WebUrlPolicy.X_URL) },
+                        label = { Text("X", fontWeight = FontWeight.SemiBold, fontSize = 12.sp) }
+                    )
+                    FilterChip(
+                        selected = activePlatform == SocialPlatform.XIAOHONGSHU,
+                        onClick = { browserState.loadSite(WebUrlPolicy.XHS_URL) },
+                        label = { Text("小红书", fontWeight = FontWeight.SemiBold, fontSize = 12.sp) }
+                    )
+
+                    Spacer(modifier = Modifier.weight(1f))
+
+                    CompactModeChip(
+                        label = "原App↗",
+                        selected = isDetailPost,
+                        onClick = { browserState.openInOfficialApp(context) }
+                    )
+                    CompactModeChip(
+                        label = if (browserState.desktopMode) "PC版" else "手机版",
+                        selected = browserState.desktopMode,
+                        onClick = { browserState.toggleDesktopMode() }
+                    )
+                    IconButton(
+                        onClick = { browserState.goBack() },
+                        enabled = browserState.canGoBack,
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "后退",
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = { browserState.reload() },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.Refresh,
+                            contentDescription = "刷新",
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+
+                // Compact Filter Mode & Status Bar
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val statusText = when {
+                        !settings.hasActiveApiKey() -> "仅 L1 本地规则 (已扫描 ${browserState.pageScannedCount})"
+                        browserState.lastError != null -> "⚠ ${browserState.lastError}"
+                        browserState.isEvaluating -> "⏳ AI 筛选中 (已扫描 ${browserState.pageScannedCount} · 已净化 ${browserState.pageFlaggedCount})"
+                        else -> "🛡 已扫描 ${browserState.pageScannedCount} 条 · 已净化 ${browserState.pageFlaggedCount} 条"
+                    }
+                    Text(
+                        text = statusText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (browserState.lastError != null) {
+                            Color(0xFFEF4444)
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    CompactModeChip(
+                        label = "折叠",
+                        selected = settings.anchoredOverlayMode == AnchoredOverlayMode.MASK,
+                        onClick = { onUpdateSettings { it.copy(anchoredOverlayMode = AnchoredOverlayMode.MASK) } }
+                    )
+                    CompactModeChip(
+                        label = "角标",
+                        selected = settings.anchoredOverlayMode == AnchoredOverlayMode.BADGE,
+                        onClick = { onUpdateSettings { it.copy(anchoredOverlayMode = AnchoredOverlayMode.BADGE) } }
+                    )
+                    CompactModeChip(
+                        label = "暂停",
+                        selected = settings.anchoredOverlayMode == AnchoredOverlayMode.OFF,
+                        onClick = { onUpdateSettings { it.copy(anchoredOverlayMode = AnchoredOverlayMode.OFF) } }
+                    )
+                }
+            }
+        }
+
+        if (browserState.isLoadingPage) {
+            LinearProgressIndicator(
+                progress = { browserState.pageProgress / 100f },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.dp)
+            )
+        } else {
+            HorizontalDivider()
+        }
+
+        if (loginHintText != null && loginHintKey != dismissedHintKey) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f))
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = loginHintText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(
+                    onClick = { dismissedHintKey = loginHintKey },
+                    modifier = Modifier.size(24.dp)
+                ) {
+                    Icon(
+                        Icons.Default.Close,
+                        contentDescription = "关闭提示",
+                        modifier = Modifier.size(14.dp),
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                }
+            }
+        }
+
+        // Main WebView Container + Floating Capsule Toast
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            AndroidView(
+                factory = {
+                    val wv = browserState.webView
+                    (wv.parent as? ViewGroup)?.removeView(wv)
+                    wv.onResume()
+                    wv
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+
+            androidx.compose.animation.AnimatedVisibility(
+                visible = showToast && browserState.toastVerdict != null,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 10.dp, start = 16.dp, end = 16.dp)
+            ) {
+                val verdict = browserState.toastVerdict
+                if (verdict != null) {
+                    val accent = Color(verdict.category.accentColorHex)
+                    val pct = (verdict.confidence * 100).roundToInt()
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(Color(0xEB151820))
+                            .border(1.dp, accent.copy(alpha = 0.7f), RoundedCornerShape(22.dp))
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(accent)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "${verdict.category.displayLabel} $pct% · ${verdict.reason}",
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactModeChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(8.dp),
+        color = if (selected) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+        }
+    ) {
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            color = if (selected) {
+                MaterialTheme.colorScheme.onPrimaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+        )
+    }
+}

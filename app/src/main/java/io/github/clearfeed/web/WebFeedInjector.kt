@@ -1,0 +1,505 @@
+package io.github.clearfeed.web
+
+object WebFeedInjector {
+
+    fun buildConfigUpdateScript(displayMode: String, enableFiltering: Boolean): String {
+        val safeMode = when (displayMode.uppercase()) {
+            "MASK", "BADGE", "OFF" -> displayMode.uppercase()
+            else -> "MASK"
+        }
+        return "if (window.__clearFeedSetConfig) { window.__clearFeedSetConfig('$safeMode', $enableFiltering); }"
+    }
+
+    fun buildBootstrapScript(displayMode: String, enableFiltering: Boolean): String {
+        val safeMode = when (displayMode.uppercase()) {
+            "MASK", "BADGE", "OFF" -> displayMode.uppercase()
+            else -> "MASK"
+        }
+        return """
+(function() {
+  if (window.__clearFeedInstalled) {
+    if (window.__clearFeedSetConfig) {
+      window.__clearFeedSetConfig('$safeMode', $enableFiltering);
+    }
+    if (window.__clearFeedScanNow) {
+      window.__clearFeedScanNow();
+    }
+    return;
+  }
+  window.__clearFeedInstalled = true;
+
+  var state = {
+    mode: '$safeMode',
+    enabled: $enableFiltering,
+    nextId: 1,
+    postsById: {},
+    verdictsById: {},
+    factChecksById: {},
+    expandedById: {},
+    whitelistedById: {},
+    scanTimer: null,
+    observer: null
+  };
+
+  function injectStyles() {
+    if (document.getElementById('clearfeed-styles')) return;
+    var style = document.createElement('style');
+    style.id = 'clearfeed-styles';
+    style.textContent = [
+      '.cf-hidden-content { display: none !important; }',
+      '.cf-xhs-dimmed { opacity: 0.08 !important; filter: blur(6px) !important; pointer-events: none !important; }',
+      '.cf-xhs-mask-overlay {',
+      '  position: absolute; inset: 4px; z-index: 20;',
+      '  display: flex; flex-direction: column; align-items: center; justify-content: center;',
+      '  text-align: center; gap: 8px; padding: 12px; border-radius: 12px;',
+      '  background: rgba(18, 20, 26, 0.90); border: 1px solid rgba(255,152,0,0.55);',
+      '  color: #f3f4f6; font-size: 13px; line-height: 1.4;',
+      '  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;',
+      '  box-sizing: border-box;',
+      '}',
+      '.cf-collapsed-bar {',
+      '  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;',
+      '  gap: 8px; margin: 6px 8px; padding: 10px 12px; border-radius: 12px;',
+      '  background: #181c24; border: 1px solid rgba(255,255,255,0.14);',
+      '  color: #e5e7eb; font-size: 12.5px; line-height: 1.4;',
+      '  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;',
+      '  box-sizing: border-box;',
+      '}',
+      '.cf-badge-bar {',
+      '  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;',
+      '  gap: 6px; margin: 4px 6px 6px 6px; padding: 7px 10px; border-radius: 10px;',
+      '  background: rgba(24,28,36,0.94); border: 1px solid rgba(255,152,0,0.65);',
+      '  color: #f3f4f6; font-size: 13px; line-height: 1.35;',
+      '  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;',
+      '  box-sizing: border-box; z-index: 20; position: relative;',
+      '}',
+      '.cf-info { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 140px; }',
+      '.cf-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }',
+      '.cf-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }',
+      '.cf-btn {',
+      '  border: 1px solid rgba(255,255,255,0.22); background: rgba(255,255,255,0.08);',
+      '  color: #f9fafb; border-radius: 8px; padding: 3px 8px; font-size: 11px;',
+      '  cursor: pointer; line-height: 1.3; white-space: nowrap;',
+      '}',
+      '.cf-btn-primary { background: #2563eb; border-color: #3b82f6; color: #fff; font-weight: 600; }',
+      '.cf-factcheck-box {',
+      '  margin: 4px 8px 8px 8px; padding: 10px 12px; border-radius: 10px;',
+      '  background: #131823; border: 1px solid rgba(96,165,250,0.45);',
+      '  color: #e5e7eb; font-size: 12px; line-height: 1.45;',
+      '  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;',
+      '  box-sizing: border-box; position: relative; z-index: 10;',
+      '}',
+      '.cf-fc-sources { margin-top: 6px; color: #93c5fd; font-size: 11px; }'
+    ].join('\n');
+    (document.head || document.documentElement).appendChild(style);
+  }
+
+  function isXHost() {
+    var h = (location.hostname || '').toLowerCase();
+    return h.indexOf('x.com') !== -1 || h.indexOf('twitter.com') !== -1;
+  }
+
+  function isXhsHost() {
+    var h = (location.hostname || '').toLowerCase();
+    return h.indexOf('xiaohongshu.com') !== -1 ||
+      h.indexOf('rednote.com') !== -1 ||
+      h.indexOf('xhslink.com') !== -1;
+  }
+
+  function getOrAssignId(el) {
+    var id = el.getAttribute('data-cf-id');
+    if (!id) {
+      id = 'cf_' + (state.nextId++);
+      el.setAttribute('data-cf-id', id);
+    }
+    return id;
+  }
+
+  function isNearViewport(el) {
+    var rect = el.getBoundingClientRect();
+    if (rect.width < 30 || rect.height < 30) return false;
+    var vh = window.innerHeight || 800;
+    return rect.bottom >= -300 && rect.top <= vh + 900;
+  }
+
+  function extractXPost(article) {
+    var userEl = article.querySelector('[data-testid="User-Name"]');
+    var author = userEl ? (userEl.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 60) : '';
+    var textEl = article.querySelector('[data-testid="tweetText"]');
+    var content = textEl ? (textEl.innerText || '').trim().slice(0, 500) : '';
+    var linkEl = article.querySelector('a[href*="/status/"]');
+    var postKey = linkEl ? (linkEl.getAttribute('href') || '').split('?')[0] : '';
+
+    var hasAd = !!article.querySelector('[data-testid="placementTracking"]');
+    var adHint = hasAd ? 'Promoted' : null;
+    if (!hasAd) {
+      var spans = article.querySelectorAll('span');
+      for (var i = 0; i < spans.length; i++) {
+        var sp = spans[i];
+        if (textEl && textEl.contains(sp)) continue;
+        var t = (sp.textContent || '').trim().toLowerCase();
+        if (t === 'ad' || t === 'promoted' || t === '广告' || t === '推广' || t === 'sponsored') {
+          hasAd = true;
+          adHint = (sp.textContent || '').trim();
+          break;
+        }
+      }
+    }
+
+    if (!content && !hasAd) {
+      var fallback = (article.innerText || '').trim().slice(0, 260);
+      if (fallback.length < 10) return null;
+      content = fallback;
+    }
+
+    return {
+      domId: getOrAssignId(article),
+      postKey: postKey,
+      platform: 'X',
+      screenContext: 'SINGLE_COLUMN_FEED',
+      author: author || 'X 用户',
+      content: content,
+      hasNativeAdMarker: hasAd,
+      nativeAdHint: adHint
+    };
+  }
+
+  function extractXhsPosts() {
+    var results = [];
+    var cards = Array.prototype.slice.call(
+      document.querySelectorAll('section.note-item, .note-item, [class*="note-item"]')
+    );
+    if (cards.length === 0) {
+      var links = document.querySelectorAll('a[href*="/explore/"], a[href*="/discovery/item/"]');
+      var seenFallback = [];
+      for (var k = 0; k < links.length; k++) {
+        var container = links[k].closest('section, article, li') || links[k].parentElement;
+        if (container && seenFallback.indexOf(container) === -1) {
+          seenFallback.push(container);
+        }
+      }
+      cards = seenFallback;
+    }
+
+    for (var i = 0; i < cards.length; i++) {
+      var card = cards[i];
+      if (card.getAttribute('data-cf-seen') === '1') continue;
+      if (!isNearViewport(card)) continue;
+
+      var titleEl = card.querySelector('.title, a.title, .footer .title, [class*="title"]');
+      var authorEl = card.querySelector('.author-wrapper .name, .author .name, .name, [class*="author"]');
+      var linkEl = card.querySelector('a[href*="/explore/"], a[href*="/discovery/item/"]');
+      var content = titleEl ? (titleEl.innerText || '').trim() : (card.innerText || '').trim().slice(0, 140);
+      var author = authorEl ? (authorEl.innerText || '').trim().slice(0, 40) : '小红书用户';
+      var postKey = linkEl ? (linkEl.getAttribute('href') || '').split('?')[0] : '';
+
+      var cardText = (card.innerText || '');
+      var hasAd = /(^|\s)(广告|赞助|品牌合作|报备笔记|推广)(\s|$)/.test(cardText) || !!card.querySelector('[class*="ad-tag"], [class*="sponsor"]');
+      if (content.length < 4 && !hasAd) continue;
+
+      card.setAttribute('data-cf-seen', '1');
+      card.setAttribute('data-cf-kind', 'xhs-card');
+      results.push({
+        domId: getOrAssignId(card),
+        postKey: postKey,
+        platform: 'XIAOHONGSHU',
+        screenContext: 'WATERFALL_GRID',
+        author: author,
+        content: content.slice(0, 300),
+        hasNativeAdMarker: hasAd,
+        nativeAdHint: hasAd ? '广告' : null
+      });
+    }
+
+    // Note detail overlay or page: track content key so reused Vue modal re-scans new notes
+    var detailContainer = document.querySelector('#noteContainer, .note-content');
+    if (detailContainer) {
+      var detailTitle = document.querySelector('#detail-title, .note-content .title');
+      var detailDesc = document.querySelector('#detail-desc, .note-content .desc');
+      if (detailTitle || detailDesc) {
+        var combined = ((detailTitle ? detailTitle.innerText : '') + '\n' + (detailDesc ? detailDesc.innerText : '')).trim();
+        if (combined.length >= 6) {
+          var detailKey = (location.pathname || '') + '|' + combined.slice(0, 60);
+          if (detailContainer.getAttribute('data-cf-detail-key') !== detailKey) {
+            var oldId = detailContainer.getAttribute('data-cf-id');
+            if (oldId) {
+              delete state.verdictsById[oldId];
+              delete state.factChecksById[oldId];
+              delete state.expandedById[oldId];
+              delete state.whitelistedById[oldId];
+              clearElementUI(detailContainer);
+            }
+            detailContainer.setAttribute('data-cf-detail-key', detailKey);
+            detailContainer.setAttribute('data-cf-kind', 'xhs-detail');
+            var detailAuthorEl = document.querySelector('.author-wrapper .username, .author-container .name, .username');
+            var detailAuthor = detailAuthorEl ? (detailAuthorEl.innerText || '').trim().slice(0, 40) : '小红书博主';
+            var detailHasAd = /(品牌合作|报备笔记|广告|赞助)/.test(detailContainer.innerText || '');
+            results.push({
+              domId: getOrAssignId(detailContainer),
+              postKey: detailKey,
+              platform: 'XIAOHONGSHU',
+              screenContext: 'POST_DETAIL',
+              author: detailAuthor,
+              content: combined.slice(0, 600),
+              hasNativeAdMarker: detailHasAd,
+              nativeAdHint: detailHasAd ? '品牌合作/广告' : null
+            });
+          }
+        }
+      }
+    }
+
+    return results;
+  }
+
+  function scanAndSubmit() {
+    if (!state.enabled || state.mode === 'OFF') return;
+    if (!window.ClearFeedBridge || !window.ClearFeedBridge.submitBatch) return;
+
+    var batch = [];
+    if (isXHost()) {
+      var tweets = document.querySelectorAll('article[data-testid="tweet"]');
+      for (var i = 0; i < tweets.length; i++) {
+        var art = tweets[i];
+        if (art.getAttribute('data-cf-seen') === '1') continue;
+        if (!isNearViewport(art)) continue;
+        var post = extractXPost(art);
+        if (!post) continue;
+        art.setAttribute('data-cf-seen', '1');
+        state.postsById[post.domId] = post;
+        batch.push(post);
+        if (batch.length >= 6) break;
+      }
+    } else if (isXhsHost()) {
+      var xhs = extractXhsPosts();
+      for (var j = 0; j < xhs.length; j++) {
+        state.postsById[xhs[j].domId] = xhs[j];
+        batch.push(xhs[j]);
+        if (batch.length >= 6) break;
+      }
+    }
+
+    if (batch.length > 0) {
+      try {
+        window.ClearFeedBridge.submitBatch(JSON.stringify(batch));
+      } catch (e) {
+        // Ignore transient bridge errors
+      }
+      // Schedule follow-up if more visible items remain
+      if (batch.length >= 6) {
+        scheduleScan(260);
+      }
+    }
+  }
+
+  function scheduleScan(delayMs) {
+    if (state.scanTimer) clearTimeout(state.scanTimer);
+    state.scanTimer = setTimeout(scanAndSubmit, delayMs || 320);
+  }
+
+  function clearElementUI(el) {
+    var existing = el.querySelectorAll(':scope > .cf-collapsed-bar, :scope > .cf-badge-bar, :scope > .cf-xhs-mask-overlay, :scope > .cf-factcheck-box');
+    for (var i = 0; i < existing.length; i++) {
+      existing[i].remove();
+    }
+    var hidden = el.querySelectorAll(':scope > .cf-hidden-content');
+    for (var j = 0; j < hidden.length; j++) {
+      hidden[j].classList.remove('cf-hidden-content');
+    }
+    var dimmed = el.querySelectorAll(':scope > .cf-xhs-dimmed');
+    for (var k = 0; k < dimmed.length; k++) {
+      dimmed[k].classList.remove('cf-xhs-dimmed');
+    }
+  }
+
+  function renderElement(domId) {
+    var el = document.querySelector('[data-cf-id="' + domId + '"]');
+    if (!el) return;
+    clearElementUI(el);
+
+    if (!state.enabled || state.mode === 'OFF' || state.whitelistedById[domId]) return;
+    var verdict = state.verdictsById[domId];
+    if (!verdict || !verdict.shouldFlag) return;
+
+    var pct = Math.round((verdict.confidence || 0) * 100);
+    var isCollapsed = (state.mode === 'MASK') && !state.expandedById[domId];
+    var isXhsMasonryCard = isXhsHost() && el.getAttribute('data-cf-kind') === 'xhs-card';
+
+    if (isCollapsed) {
+      var children = el.children;
+      if (isXhsMasonryCard) {
+        if (getComputedStyle(el).position === 'static') {
+          el.style.position = 'relative';
+        }
+        for (var d = 0; d < children.length; d++) {
+          children[d].classList.add('cf-xhs-dimmed');
+        }
+      } else {
+        for (var i = 0; i < children.length; i++) {
+          children[i].classList.add('cf-hidden-content');
+        }
+      }
+    }
+
+    var bar = document.createElement('div');
+    bar.className = (isCollapsed && isXhsMasonryCard)
+      ? 'cf-xhs-mask-overlay'
+      : (isCollapsed ? 'cf-collapsed-bar' : 'cf-badge-bar');
+    bar.style.borderColor = verdict.accentColor;
+
+    var info = document.createElement('div');
+    info.className = 'cf-info';
+
+    var dot = document.createElement('span');
+    dot.className = 'cf-dot';
+    dot.style.backgroundColor = verdict.accentColor;
+    info.appendChild(dot);
+
+    var textSpan = document.createElement('span');
+    var prefix = isCollapsed ? ('已折叠' + verdict.categoryLabel) : (verdict.badgeEmoji + ' ' + verdict.shortLabel);
+    textSpan.textContent = prefix + ' ' + pct + '% · ' + (verdict.reason || '');
+    info.appendChild(textSpan);
+    bar.appendChild(info);
+
+    var actions = document.createElement('div');
+    actions.className = 'cf-actions';
+
+    if (verdict.allowFactCheck) {
+      var fcBtn = document.createElement('button');
+      fcBtn.className = 'cf-btn cf-btn-primary';
+      fcBtn.type = 'button';
+      fcBtn.textContent = '🔍 核查';
+      fcBtn.addEventListener('click', function(ev) {
+        ev.stopPropagation();
+        ev.preventDefault();
+        var post = state.postsById[domId];
+        if (post && window.ClearFeedBridge && window.ClearFeedBridge.requestFactCheck) {
+          window.ClearFeedBridge.requestFactCheck(domId, JSON.stringify(post));
+        }
+      });
+      actions.appendChild(fcBtn);
+    }
+
+    if (state.mode === 'MASK') {
+      var toggleBtn = document.createElement('button');
+      toggleBtn.className = 'cf-btn';
+      toggleBtn.type = 'button';
+      toggleBtn.textContent = isCollapsed ? '展开' : '折叠';
+      toggleBtn.addEventListener('click', function(ev) {
+        ev.stopPropagation();
+        ev.preventDefault();
+        state.expandedById[domId] = !state.expandedById[domId];
+        renderElement(domId);
+      });
+      actions.appendChild(toggleBtn);
+    }
+
+    var whitelistBtn = document.createElement('button');
+    whitelistBtn.className = 'cf-btn';
+    whitelistBtn.type = 'button';
+    whitelistBtn.textContent = '不是广告';
+    whitelistBtn.addEventListener('click', function(ev) {
+      ev.stopPropagation();
+      ev.preventDefault();
+      state.whitelistedById[domId] = true;
+      renderElement(domId);
+      if (window.ClearFeedBridge && window.ClearFeedBridge.whitelistPost) {
+        window.ClearFeedBridge.whitelistPost(verdict.postIdHash);
+      }
+    });
+    actions.appendChild(whitelistBtn);
+
+    bar.appendChild(actions);
+    el.insertBefore(bar, el.firstChild);
+
+    var fc = state.factChecksById[domId];
+    if (fc) {
+      var box = document.createElement('div');
+      box.className = 'cf-factcheck-box';
+      box.style.borderColor = fc.accentColor;
+
+      var title = document.createElement('div');
+      title.style.fontWeight = '600';
+      title.style.color = fc.accentColor;
+      title.textContent = fc.badgeEmoji + ' AI 事实核查：' + fc.statusLabel;
+      box.appendChild(title);
+
+      var summary = document.createElement('div');
+      summary.style.marginTop = '4px';
+      summary.textContent = fc.summary || '';
+      box.appendChild(summary);
+
+      if (fc.sources && fc.sources.length > 0) {
+        var src = document.createElement('div');
+        src.className = 'cf-fc-sources';
+        src.textContent = '参考信源：' + fc.sources.join(' · ');
+        box.appendChild(src);
+      }
+
+      if (bar.nextSibling) {
+        el.insertBefore(box, bar.nextSibling);
+      } else {
+        el.appendChild(box);
+      }
+    }
+  }
+
+  window.__clearFeedApplyVerdicts = function(verdictsArray) {
+    if (!Array.isArray(verdictsArray)) return;
+    for (var i = 0; i < verdictsArray.length; i++) {
+      var v = verdictsArray[i];
+      if (!v || !v.domId) continue;
+      state.verdictsById[v.domId] = v;
+      renderElement(v.domId);
+    }
+  };
+
+  window.__clearFeedApplyFactCheck = function(payload) {
+    if (!payload || !payload.domId) return;
+    state.factChecksById[payload.domId] = payload;
+    renderElement(payload.domId);
+  };
+
+  window.__clearFeedSetConfig = function(mode, enabled) {
+    state.mode = mode;
+    state.enabled = !!enabled;
+    var ids = Object.keys(state.verdictsById);
+    for (var i = 0; i < ids.length; i++) {
+      renderElement(ids[i]);
+    }
+    if (state.enabled && state.mode !== 'OFF') {
+      scheduleScan(150);
+    }
+  };
+
+  window.__clearFeedScanNow = function() {
+    scheduleScan(180);
+  };
+
+  injectStyles();
+
+  state.observer = new MutationObserver(function() {
+    scheduleScan(320);
+  });
+  state.observer.observe(document.documentElement || document.body, {
+    childList: true,
+    subtree: true
+  });
+
+  window.addEventListener('scroll', function() {
+    scheduleScan(280);
+  }, { passive: true });
+
+  document.addEventListener('scroll', function() {
+    scheduleScan(260);
+  }, { passive: true, capture: true });
+
+  setInterval(function() {
+    if (!document.hidden) scanAndSubmit();
+  }, 2500);
+
+  scheduleScan(500);
+})();
+        """.trimIndent()
+    }
+}

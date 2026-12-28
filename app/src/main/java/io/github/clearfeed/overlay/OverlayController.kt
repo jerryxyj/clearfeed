@@ -1,0 +1,522 @@
+package io.github.clearfeed.overlay
+
+import android.content.Context
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.Looper
+import android.text.TextUtils
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import io.github.clearfeed.model.AnchoredOverlayMode
+import io.github.clearfeed.model.AppSettings
+import io.github.clearfeed.model.ExtractedPost
+import io.github.clearfeed.model.FactCheckResult
+import io.github.clearfeed.model.FilterCategory
+import io.github.clearfeed.model.FilterVerdict
+import kotlin.math.roundToInt
+
+class OverlayController(
+    private val context: Context,
+    private val windowManager: WindowManager
+) {
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val anchoredViews = ArrayList<View>()
+    private var topCapsuleView: View? = null
+    private var factCheckCardView: View? = null
+
+    private val dismissCapsuleRunnable = Runnable { fadeOutAndRemoveTopCapsule() }
+    private val dismissFactCheckRunnable = Runnable { fadeOutAndRemoveFactCheckCard() }
+
+    private fun runOnMain(block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            block()
+        } else {
+            mainHandler.post(block)
+        }
+    }
+
+    fun showTopCapsule(
+        verdict: FilterVerdict,
+        post: ExtractedPost?,
+        settings: AppSettings,
+        onFactCheckClick: ((ExtractedPost) -> Unit)? = null
+    ) {
+        if (!settings.enableTopCapsule) return
+        if (!verdict.category.isFlagged || verdict.confidence < settings.confidenceThreshold) return
+
+        runOnMain {
+            removeViewSafely(topCapsuleView)
+            topCapsuleView = null
+            mainHandler.removeCallbacks(dismissCapsuleRunnable)
+
+            val showAction = verdict.category == FilterCategory.SUSPECTED_MISINFO &&
+                settings.enableFactCheckButton &&
+                post != null &&
+                onFactCheckClick != null
+
+            val accentColor = verdict.category.accentColorHex.toInt()
+            val container = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(12), dp(8), dp(12), dp(8))
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(24).toFloat()
+                    setColor(0xEB151820.toInt())
+                    setStroke(dp(1), applyAlpha(accentColor, 0xAA))
+                }
+                elevation = dp(8).toFloat()
+                alpha = 0f
+                translationY = -dp(16).toFloat()
+            }
+
+            val dotView = View(context).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(8), dp(8)).apply {
+                    marginEnd = dp(8)
+                }
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(accentColor)
+                }
+            }
+            container.addView(dotView)
+
+            val confidencePct = (verdict.confidence * 100).roundToInt()
+            val labelText = TextView(context).apply {
+                text = "${verdict.category.displayLabel} $confidencePct% · ${verdict.reason}"
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                maxWidth = dp(240)
+            }
+            container.addView(labelText)
+
+            if (showAction) {
+                val checkBtn = TextView(context).apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        marginStart = dp(10)
+                    }
+                    text = "🔍 核查"
+                    setTextColor(Color.WHITE)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                    typeface = Typeface.DEFAULT_BOLD
+                    setPadding(dp(8), dp(4), dp(8), dp(4))
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = dp(12).toFloat()
+                        setColor(0xFF2B6CB0.toInt())
+                    }
+                    setOnClickListener {
+                        fadeOutAndRemoveTopCapsule()
+                        onFactCheckClick?.invoke(post!!)
+                    }
+                }
+                container.addView(checkBtn)
+            }
+
+            val flags = if (showAction) {
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+            } else {
+                // 100% pass-through when there is no action button
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+            }
+
+            val params = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                flags,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                y = getStatusBarHeight() + dp(10)
+            }
+
+            runCatching {
+                windowManager.addView(container, params)
+                topCapsuleView = container
+                container.animate()
+                    .alpha(1f)
+                    .translationY(0f)
+                    .setDuration(200L)
+                    .start()
+                mainHandler.postDelayed(dismissCapsuleRunnable, settings.topCapsuleDurationMs)
+            }
+        }
+    }
+
+    fun showAnchoredOverlays(
+        items: List<Pair<ExtractedPost, FilterVerdict>>,
+        settings: AppSettings,
+        screenHeight: Int
+    ) {
+        if (settings.anchoredOverlayMode == AnchoredOverlayMode.OFF) {
+            clearAnchoredOverlays()
+            return
+        }
+
+        val flagged = items.filter { (_, verdict) ->
+            verdict.category.isFlagged && verdict.confidence >= settings.confidenceThreshold
+        }
+
+        runOnMain {
+            clearAnchoredOverlaysInternal()
+            val safeTop = dp(84)
+            val safeBottom = (screenHeight - dp(72)).coerceAtLeast(safeTop + dp(60))
+
+            for ((post, verdict) in flagged) {
+                val clamped = post.bounds.clampVertical(safeTop, safeBottom)
+                if (clamped.height < dp(48) || clamped.width < dp(80)) continue
+
+                val overlayView = when (settings.anchoredOverlayMode) {
+                    AnchoredOverlayMode.BADGE -> buildAnchoredBadgeView(verdict)
+                    AnchoredOverlayMode.MASK -> buildAnchoredMaskView(verdict)
+                    AnchoredOverlayMode.OFF -> continue
+                }
+
+                val params = when (settings.anchoredOverlayMode) {
+                    AnchoredOverlayMode.BADGE -> {
+                        val badgeHeight = dp(26)
+                        val estimatedWidth = dp(148).coerceAtMost(clamped.width - dp(12))
+                        WindowManager.LayoutParams(
+                            estimatedWidth.coerceAtLeast(dp(96)),
+                            badgeHeight,
+                            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                            PixelFormat.TRANSLUCENT
+                        ).apply {
+                            gravity = Gravity.TOP or Gravity.START
+                            x = (clamped.right - estimatedWidth - dp(8)).coerceAtLeast(clamped.left + dp(4))
+                            y = clamped.top + dp(8)
+                        }
+                    }
+
+                    AnchoredOverlayMode.MASK -> {
+                        val maskWidth = (clamped.width - dp(12)).coerceAtLeast(dp(80))
+                        val maskHeight = (clamped.height - dp(8)).coerceAtLeast(dp(44))
+                        WindowManager.LayoutParams(
+                            maskWidth,
+                            maskHeight,
+                            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                            PixelFormat.TRANSLUCENT
+                        ).apply {
+                            gravity = Gravity.TOP or Gravity.START
+                            x = clamped.left + dp(6)
+                            y = clamped.top + dp(4)
+                        }
+                    }
+
+                    AnchoredOverlayMode.OFF -> continue
+                }
+
+                runCatching {
+                    windowManager.addView(overlayView, params)
+                    anchoredViews.add(overlayView)
+                    overlayView.alpha = 0f
+                    overlayView.animate().alpha(1f).setDuration(160L).start()
+                }
+            }
+        }
+    }
+
+    fun showFactCheckLoading() {
+        runOnMain {
+            removeViewSafely(factCheckCardView)
+            factCheckCardView = null
+            mainHandler.removeCallbacks(dismissFactCheckRunnable)
+
+            val card = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(16), dp(12), dp(16), dp(12))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(16).toFloat()
+                    setColor(0xF0151820.toInt())
+                    setStroke(dp(1), 0xFF3A4A63.toInt())
+                }
+                elevation = dp(10).toFloat()
+            }
+
+            card.addView(
+                TextView(context).apply {
+                    text = "⏳ 正在联网核查权威信源..."
+                    setTextColor(Color.WHITE)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                }
+            )
+
+            val params = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                y = getStatusBarHeight() + dp(16)
+            }
+
+            runCatching {
+                windowManager.addView(card, params)
+                factCheckCardView = card
+            }
+        }
+    }
+
+    fun showFactCheckResult(result: FactCheckResult) {
+        runOnMain {
+            removeViewSafely(factCheckCardView)
+            factCheckCardView = null
+            mainHandler.removeCallbacks(dismissFactCheckRunnable)
+
+            val accent = result.verdict.colorHex.toInt()
+            val card = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(16), dp(12), dp(16), dp(12))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(16).toFloat()
+                    setColor(0xF2151820.toInt())
+                    setStroke(dp(1), applyAlpha(accent, 0xCC))
+                }
+                elevation = dp(12).toFloat()
+                minimumWidth = dp(260)
+            }
+
+            val header = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            header.addView(
+                TextView(context).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    text = "${result.verdict.badgeEmoji} AI 事实核查：${result.verdict.displayLabel}"
+                    setTextColor(accent)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                    typeface = Typeface.DEFAULT_BOLD
+                }
+            )
+            header.addView(
+                TextView(context).apply {
+                    text = "关闭"
+                    setTextColor(0xFFB0B8C8.toInt())
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    setPadding(dp(8), dp(2), dp(4), dp(2))
+                    setOnClickListener { fadeOutAndRemoveFactCheckCard() }
+                }
+            )
+            card.addView(header)
+
+            card.addView(
+                TextView(context).apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = dp(6) }
+                    text = result.summary
+                    setTextColor(Color.WHITE)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                    setLineSpacing(dp(2).toFloat(), 1.15f)
+                }
+            )
+
+            if (result.sources.isNotEmpty()) {
+                card.addView(
+                    TextView(context).apply {
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT
+                        ).apply { topMargin = dp(6) }
+                        text = "参考信源：${result.sources.take(4).joinToString(" · ")}"
+                        setTextColor(0xFF90CAF9.toInt())
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                        maxLines = 2
+                        ellipsize = TextUtils.TruncateAt.END
+                    }
+                )
+            }
+
+            val maxCardWidth = (context.resources.displayMetrics.widthPixels - dp(28)).coerceAtLeast(dp(260))
+            val params = WindowManager.LayoutParams(
+                maxCardWidth,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                y = getStatusBarHeight() + dp(16)
+            }
+
+            runCatching {
+                windowManager.addView(card, params)
+                factCheckCardView = card
+                mainHandler.postDelayed(dismissFactCheckRunnable, 8000L)
+            }
+        }
+    }
+
+    fun showFactCheckError(message: String) {
+        showFactCheckResult(
+            FactCheckResult(
+                verdict = io.github.clearfeed.model.FactCheckStatus.UNVERIFIABLE,
+                summary = "核查失败：$message",
+                sources = emptyList()
+            )
+        )
+    }
+
+    private fun buildAnchoredBadgeView(verdict: FilterVerdict): View {
+        val accent = verdict.category.accentColorHex.toInt()
+        val pct = (verdict.confidence * 100).roundToInt()
+        return TextView(context).apply {
+            text = "${verdict.category.badgeEmoji} ${verdict.category.shortLabel} $pct%"
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(8), dp(2), dp(8), dp(2))
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            background = GradientDrawable().apply {
+                cornerRadius = dp(13).toFloat()
+                setColor(0xDD151820.toInt())
+                setStroke(dp(1), applyAlpha(accent, 0xCC))
+            }
+            elevation = dp(4).toFloat()
+        }
+    }
+
+    private fun buildAnchoredMaskView(verdict: FilterVerdict): View {
+        val accent = verdict.category.accentColorHex.toInt()
+        val pct = (verdict.confidence * 100).roundToInt()
+        return FrameLayout(context).apply {
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(0xD6121318.toInt())
+                setStroke(dp(1), applyAlpha(accent, 0x66))
+            }
+            val column = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(dp(14), dp(8), dp(14), dp(8))
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            }
+            column.addView(
+                TextView(context).apply {
+                    text = "🙈 已折叠${verdict.category.displayLabel} ($pct%)"
+                    setTextColor(accent)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                    typeface = Typeface.DEFAULT_BOLD
+                    gravity = Gravity.CENTER
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                }
+            )
+            column.addView(
+                TextView(context).apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = dp(2) }
+                    text = "${verdict.reason} · 手指照常滑动略过"
+                    setTextColor(0xFFD0D6E0.toInt())
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                    gravity = Gravity.CENTER
+                    maxLines = 2
+                    ellipsize = TextUtils.TruncateAt.END
+                }
+            )
+            addView(column)
+        }
+    }
+
+    fun clearAnchoredOverlays() {
+        runOnMain { clearAnchoredOverlaysInternal() }
+    }
+
+    private fun clearAnchoredOverlaysInternal() {
+        val snapshot = ArrayList(anchoredViews)
+        anchoredViews.clear()
+        for (view in snapshot) {
+            removeViewSafely(view)
+        }
+    }
+
+    fun clearAll() {
+        runOnMain {
+            mainHandler.removeCallbacks(dismissCapsuleRunnable)
+            mainHandler.removeCallbacks(dismissFactCheckRunnable)
+            clearAnchoredOverlaysInternal()
+            removeViewSafely(topCapsuleView)
+            topCapsuleView = null
+            removeViewSafely(factCheckCardView)
+            factCheckCardView = null
+        }
+    }
+
+    private fun fadeOutAndRemoveTopCapsule() {
+        val view = topCapsuleView ?: return
+        topCapsuleView = null
+        view.animate().alpha(0f).translationY(-dp(12).toFloat()).setDuration(180L)
+            .withEndAction { removeViewSafely(view) }
+            .start()
+    }
+
+    private fun fadeOutAndRemoveFactCheckCard() {
+        val view = factCheckCardView ?: return
+        factCheckCardView = null
+        view.animate().alpha(0f).setDuration(180L)
+            .withEndAction { removeViewSafely(view) }
+            .start()
+    }
+
+    private fun removeViewSafely(view: View?) {
+        if (view == null) return
+        runCatching { windowManager.removeViewImmediate(view) }
+    }
+
+    private fun getStatusBarHeight(): Int {
+        val resId = context.resources.getIdentifier("status_bar_height", "dimen", "android")
+        return if (resId > 0) context.resources.getDimensionPixelSize(resId) else dp(28)
+    }
+
+    private fun dp(value: Int): Int {
+        return TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP,
+            value.toFloat(),
+            context.resources.displayMetrics
+        ).roundToInt()
+    }
+
+    private fun applyAlpha(color: Int, alpha: Int): Int {
+        return Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color))
+    }
+}

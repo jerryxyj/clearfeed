@@ -1,0 +1,122 @@
+package io.github.clearfeed.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import io.github.clearfeed.model.AnchoredOverlayMode
+import io.github.clearfeed.model.AppSettings
+import io.github.clearfeed.model.LlmProvider
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+class SettingsRepository private constructor(context: Context) {
+    private val prefs: SharedPreferences =
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private val _settings = MutableStateFlow(readFromPrefs())
+    val settings: StateFlow<AppSettings> = _settings.asStateFlow()
+
+    fun update(transform: (AppSettings) -> AppSettings) {
+        val next = transform(_settings.value)
+        writeToPrefs(next)
+        _settings.value = next
+    }
+
+    fun getCurrent(): AppSettings = _settings.value
+
+    private fun readFromPrefs(): AppSettings {
+        val provider = runCatching {
+            LlmProvider.valueOf(prefs.getString(KEY_LLM_PROVIDER, LlmProvider.GEMINI.name) ?: LlmProvider.GEMINI.name)
+        }.getOrDefault(LlmProvider.GEMINI)
+
+        val anchoredMode = runCatching {
+            AnchoredOverlayMode.valueOf(
+                prefs.getString(KEY_ANCHORED_MODE, AnchoredOverlayMode.BADGE.name)
+                    ?: AnchoredOverlayMode.BADGE.name
+            )
+        }.getOrDefault(AnchoredOverlayMode.BADGE)
+
+        return AppSettings(
+            enableX = prefs.getBoolean(KEY_ENABLE_X, true),
+            enableXiaohongshu = prefs.getBoolean(KEY_ENABLE_XHS, true),
+            enableSimulatorOverlay = prefs.getBoolean(KEY_ENABLE_SIM_OVERLAY, true),
+            enableMultimodalScreenshot = prefs.getBoolean(KEY_ENABLE_MULTIMODAL, false),
+            enableTopCapsule = prefs.getBoolean(KEY_ENABLE_TOP_CAPSULE, true),
+            topCapsuleDurationMs = prefs.getLong(KEY_TOP_CAPSULE_DURATION_MS, 2800L).coerceIn(1500L, 5000L),
+            anchoredOverlayMode = anchoredMode,
+            enableFactCheckButton = prefs.getBoolean(KEY_ENABLE_FACT_CHECK_BTN, true),
+            enableAutoSwipeAds = prefs.getBoolean(KEY_ENABLE_AUTO_SWIPE, false),
+            confidenceThreshold = prefs.getFloat(KEY_CONFIDENCE_THRESHOLD, 0.72f).coerceIn(0.50f, 0.95f),
+            llmProvider = provider,
+            geminiApiKey = prefs.getString(KEY_GEMINI_API_KEY, "") ?: "",
+            geminiFastModel = prefs.getString(KEY_GEMINI_FAST_MODEL, AppSettings.DEFAULT_GEMINI_FAST_MODEL)
+                ?.takeIf { it.isNotBlank() } ?: AppSettings.DEFAULT_GEMINI_FAST_MODEL,
+            geminiFactCheckModel = prefs.getString(KEY_GEMINI_FACT_CHECK_MODEL, AppSettings.DEFAULT_GEMINI_FACT_CHECK_MODEL)
+                ?.takeIf { it.isNotBlank() } ?: AppSettings.DEFAULT_GEMINI_FACT_CHECK_MODEL,
+            openAiBaseUrl = prefs.getString(KEY_OPENAI_BASE_URL, AppSettings.DEFAULT_OPENAI_BASE_URL)
+                ?.takeIf { it.isNotBlank() } ?: AppSettings.DEFAULT_OPENAI_BASE_URL,
+            openAiApiKey = prefs.getString(KEY_OPENAI_API_KEY, "") ?: "",
+            openAiModel = prefs.getString(KEY_OPENAI_MODEL, AppSettings.DEFAULT_OPENAI_MODEL)
+                ?.takeIf { it.isNotBlank() } ?: AppSettings.DEFAULT_OPENAI_MODEL,
+            customBlockedKeywords = prefs.getString(KEY_CUSTOM_KEYWORDS, AppSettings.DEFAULT_BLOCKED_KEYWORDS)
+                ?: AppSettings.DEFAULT_BLOCKED_KEYWORDS,
+            customPromptInstructions = prefs.getString(KEY_CUSTOM_PROMPT, "") ?: ""
+        )
+    }
+
+    private fun writeToPrefs(s: AppSettings) {
+        prefs.edit()
+            .putBoolean(KEY_ENABLE_X, s.enableX)
+            .putBoolean(KEY_ENABLE_XHS, s.enableXiaohongshu)
+            .putBoolean(KEY_ENABLE_SIM_OVERLAY, s.enableSimulatorOverlay)
+            .putBoolean(KEY_ENABLE_MULTIMODAL, s.enableMultimodalScreenshot)
+            .putBoolean(KEY_ENABLE_TOP_CAPSULE, s.enableTopCapsule)
+            .putLong(KEY_TOP_CAPSULE_DURATION_MS, s.topCapsuleDurationMs)
+            .putString(KEY_ANCHORED_MODE, s.anchoredOverlayMode.name)
+            .putBoolean(KEY_ENABLE_FACT_CHECK_BTN, s.enableFactCheckButton)
+            .putBoolean(KEY_ENABLE_AUTO_SWIPE, s.enableAutoSwipeAds)
+            .putFloat(KEY_CONFIDENCE_THRESHOLD, s.confidenceThreshold)
+            .putString(KEY_LLM_PROVIDER, s.llmProvider.name)
+            .putString(KEY_GEMINI_API_KEY, s.geminiApiKey)
+            .putString(KEY_GEMINI_FAST_MODEL, s.geminiFastModel)
+            .putString(KEY_GEMINI_FACT_CHECK_MODEL, s.geminiFactCheckModel)
+            .putString(KEY_OPENAI_BASE_URL, s.openAiBaseUrl)
+            .putString(KEY_OPENAI_API_KEY, s.openAiApiKey)
+            .putString(KEY_OPENAI_MODEL, s.openAiModel)
+            .putString(KEY_CUSTOM_KEYWORDS, s.customBlockedKeywords)
+            .putString(KEY_CUSTOM_PROMPT, s.customPromptInstructions)
+            .apply()
+    }
+
+    companion object {
+        private const val PREFS_NAME = "clearfeed_settings"
+        private const val KEY_ENABLE_X = "enable_x"
+        private const val KEY_ENABLE_XHS = "enable_xhs"
+        private const val KEY_ENABLE_SIM_OVERLAY = "enable_sim_overlay"
+        private const val KEY_ENABLE_MULTIMODAL = "enable_multimodal"
+        private const val KEY_ENABLE_TOP_CAPSULE = "enable_top_capsule"
+        private const val KEY_TOP_CAPSULE_DURATION_MS = "top_capsule_duration_ms"
+        private const val KEY_ANCHORED_MODE = "anchored_mode"
+        private const val KEY_ENABLE_FACT_CHECK_BTN = "enable_fact_check_btn"
+        private const val KEY_ENABLE_AUTO_SWIPE = "enable_auto_swipe"
+        private const val KEY_CONFIDENCE_THRESHOLD = "confidence_threshold"
+        private const val KEY_LLM_PROVIDER = "llm_provider"
+        private const val KEY_GEMINI_API_KEY = "gemini_api_key"
+        private const val KEY_GEMINI_FAST_MODEL = "gemini_fast_model"
+        private const val KEY_GEMINI_FACT_CHECK_MODEL = "gemini_fact_check_model"
+        private const val KEY_OPENAI_BASE_URL = "openai_base_url"
+        private const val KEY_OPENAI_API_KEY = "openai_api_key"
+        private const val KEY_OPENAI_MODEL = "openai_model"
+        private const val KEY_CUSTOM_KEYWORDS = "custom_keywords"
+        private const val KEY_CUSTOM_PROMPT = "custom_prompt"
+
+        @Volatile
+        private var instance: SettingsRepository? = null
+
+        fun getInstance(context: Context): SettingsRepository {
+            return instance ?: synchronized(this) {
+                instance ?: SettingsRepository(context).also { instance = it }
+            }
+        }
+    }
+}
