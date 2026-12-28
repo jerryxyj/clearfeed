@@ -1,5 +1,13 @@
+# Keep annotations and generic signatures for serialization and JS bridge
+-keepattributes *Annotation*, InnerClasses, Signature, EnclosingMethod
+
+# Keep WebView @JavascriptInterface bridge
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
+-keep class io.github.clearfeed.web.WebFilterBridge { *; }
+
 # Keep kotlinx.serialization serializers
--keepattributes *Annotation*, InnerClasses
 -dontnote kotlinx.serialization.AnnotationsKt
 -keepclassmembers class kotlinx.serialization.json.** {
     *** Companion;
@@ -15,3 +23,16 @@
 -keepclassmembers class io.github.clearfeed.filter.** {
     *** Companion;
 }
+-keep,includedescriptorclasses class io.github.clearfeed.web.**$$serializer { *; }
+-keepclassmembers class io.github.clearfeed.web.** {
+    *** Companion;
+}
+-keep,includedescriptorclasses class io.github.clearfeed.update.**$$serializer { *; }
+-keepclassmembers class io.github.clearfeed.update.** {
+    *** Companion;
+}
+
+# OkHttp optional TLS providers
+-dontwarn org.bouncycastle.**
+-dontwarn org.conscrypt.**
+-dontwarn org.openjsse.**

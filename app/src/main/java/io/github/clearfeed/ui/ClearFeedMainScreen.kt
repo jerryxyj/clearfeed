@@ -143,7 +143,9 @@ fun ClearFeedMainScreen(
                 ClearFeedTab.SETTINGS -> SettingsScreen(
                     strings = strings,
                     settings = settings,
-                    onUpdateSettings = settingsRepository::update
+                    blockedAuthors = blockedAuthors,
+                    onUpdateSettings = settingsRepository::update,
+                    onImportBlockedAuthors = { list -> verdictDb.importBlockedAuthors(list) }
                 )
 
                 ClearFeedTab.SIMULATOR -> SimulatorScreen(

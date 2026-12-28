@@ -1,0 +1,23 @@
+name: Platform Request / 新平台适配请求
+description: Suggest a new social platform or rule pack preset / 建议支持新平台或内置规则包
+labels: [enhancement]
+body:
+  - type: input
+    id: platform_name
+    attributes:
+      label: Platform Name & Web URL / 平台名称与网址
+      placeholder: Weibo (weibo.com) / Bilibili (bilibili.com)
+    validations:
+      required: true
+  - type: textarea
+    id: ad_patterns
+    attributes:
+      label: Common ad / soft-ad / spam patterns / 常见广告与软广特征
+      description: Examples of promoted markers, DOM traits, or typical spam copy help speed up adaptation.
+    validations:
+      required: true
+  - type: input
+    id: login_notes
+    attributes:
+      label: Mobile vs PC Web notes / 手机版与 PC 版登录说明
+      placeholder: Does it require desktop UA to view or log in?

@@ -33,6 +33,7 @@ interface VerdictStore {
         enableAutoBlock: Boolean
     ): Boolean
     fun unblockAuthor(platform: SocialPlatform, author: String)
+    fun importBlockedAuthors(authors: List<Pair<SocialPlatform, String>>): Int
     fun getBlockedAuthors(limit: Int = 100): List<BlockedAuthor>
     fun recordTokenUsage(usage: TokenUsage)
     fun getUsageStats(): UsageStats
@@ -250,6 +251,51 @@ class VerdictCacheDatabase private constructor(context: Context) :
         val key = AuthorNormalization.normalizeKey(platform, author) ?: return
         writableDatabase.delete(TABLE_AUTHOR_BLOCKS, "author_key = ?", arrayOf(key))
         _blockedAuthorsVersion.value = _blockedAuthorsVersion.value + 1L
+    }
+
+    override fun importBlockedAuthors(authors: List<Pair<SocialPlatform, String>>): Int {
+        if (authors.isEmpty()) return 0
+        val db = writableDatabase
+        val now = System.currentTimeMillis()
+        var imported = 0
+        db.beginTransaction()
+        try {
+            for ((platform, author) in authors) {
+                val key = AuthorNormalization.normalizeKey(platform, author) ?: continue
+                var existingHits = 0
+                db.query(
+                    TABLE_AUTHOR_BLOCKS,
+                    arrayOf("ad_hits"),
+                    "author_key = ?",
+                    arrayOf(key),
+                    null,
+                    null,
+                    null,
+                    "1"
+                ).use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        existingHits = cursor.getInt(0)
+                    }
+                }
+                val values = ContentValues().apply {
+                    put("author_key", key)
+                    put("platform", platform.name)
+                    put("author", author.trim().take(80))
+                    put("ad_hits", maxOf(existingHits, 3))
+                    put("is_blocked", 1)
+                    put("updated_at", now)
+                }
+                db.insertWithOnConflict(TABLE_AUTHOR_BLOCKS, null, values, SQLiteDatabase.CONFLICT_REPLACE)
+                imported++
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        if (imported > 0) {
+            _blockedAuthorsVersion.value = _blockedAuthorsVersion.value + 1L
+        }
+        return imported
     }
 
     override fun getBlockedAuthors(limit: Int): List<BlockedAuthor> {
