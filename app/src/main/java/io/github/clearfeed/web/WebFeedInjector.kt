@@ -86,6 +86,7 @@ object WebFeedInjector {
     expandedById: {},
     ghostMenuById: {},
     whitelistedById: {},
+    isRendering: false,
     rafPending: false,
     scanTimer: null,
     observer: null
@@ -346,6 +347,10 @@ object WebFeedInjector {
       var cardKey = postKey || (content.slice(0, 60) + '|' + imageUrl.slice(0, 60));
       var prevKey = card.getAttribute('data-cf-post-key');
       if (prevKey === cardKey) continue;
+      if (card.getAttribute('data-cf-seen') === '1') {
+        if (!postKey) continue;
+        if (card.getAttribute('data-cf-href') === postKey) continue;
+      }
       if (prevKey !== null && prevKey !== cardKey) {
         var recycledId = card.getAttribute('data-cf-id');
         if (recycledId) {
@@ -360,6 +365,7 @@ object WebFeedInjector {
         card.removeAttribute('data-cf-id');
       }
 
+      if (postKey) card.setAttribute('data-cf-href', postKey);
       card.setAttribute('data-cf-post-key', cardKey);
       card.setAttribute('data-cf-seen', '1');
       card.setAttribute('data-cf-kind', 'xhs-card');
@@ -780,6 +786,13 @@ object WebFeedInjector {
     state.verdictsByKey[cacheKey] = verdict;
   }
 
+  function isClearFeedNode(node) {
+    if (!node || node.nodeType !== 1) return false;
+    if (node.hasAttribute && node.hasAttribute('data-cf-for')) return true;
+    var cls = (node.className || '').toString();
+    return /\bcf-/.test(cls);
+  }
+
   function applyCachedCard(el, platform, postKey, author, content, kind) {
     if (!el || hasNestedTaggedAncestor(el)) return false;
     var cacheKey = makePostCacheKey(platform, postKey, author, content);
@@ -799,6 +812,7 @@ object WebFeedInjector {
       el.removeAttribute('data-cf-id');
       el.removeAttribute('data-cf-seen');
     }
+    if (postKey) el.setAttribute('data-cf-href', postKey);
     if (state.whitelistedKeys[cacheKey]) {
       el.setAttribute('data-cf-post-key', cacheKey);
       el.setAttribute('data-cf-seen', '1');
@@ -827,7 +841,7 @@ object WebFeedInjector {
   }
 
   function applyCachedVerdictsFast() {
-    if (!state.enabled || state.mode === 'OFF') return;
+    if (!state.enabled || state.mode === 'OFF' || state.isRendering) return;
     if (state.verdictKeyOrder.length === 0) return;
 
     if (isXhsHost()) {
@@ -836,6 +850,9 @@ object WebFeedInjector {
         var c = cards[i];
         var link = c.querySelector('a[href*="/explore/"], a[href*="/discovery/item/"]');
         var pk = link ? (link.getAttribute('href') || '').split('?')[0] : '';
+        if (c.getAttribute('data-cf-seen') === '1') {
+          if (!pk || c.getAttribute('data-cf-href') === pk) continue;
+        }
         var title = c.querySelector('.title, a.title, .footer .title, [class*="title"]');
         var auth = c.querySelector('.author-wrapper .name, .author .name, .name, [class*="author"]');
         var txt = title ? (title.innerText || '').trim() : (c.innerText || '').trim().slice(0, 140);
@@ -848,6 +865,9 @@ object WebFeedInjector {
         var art = tweets[t];
         var tLink = art.querySelector('a[href*="/status/"]');
         var tPk = tLink ? (tLink.getAttribute('href') || '').split('?')[0] : '';
+        if (art.getAttribute('data-cf-seen') === '1') {
+          if (!tPk || art.getAttribute('data-cf-href') === tPk) continue;
+        }
         var tAuth = art.querySelector('[data-testid="User-Name"]');
         var tText = art.querySelector('[data-testid="tweetText"]');
         applyCachedCard(
@@ -909,42 +929,62 @@ object WebFeedInjector {
   }
 
   function clearElementUI(el) {
-    var domId = el.getAttribute('data-cf-id');
-    if (domId && el.parentNode && el.parentNode.querySelectorAll) {
-      var external = el.parentNode.querySelectorAll('[data-cf-for="' + domId + '"]');
-      for (var e = 0; e < external.length; e++) {
-        external[e].remove();
+    var wasRendering = state.isRendering;
+    state.isRendering = true;
+    try {
+      var domId = el.getAttribute('data-cf-id');
+      if (domId && el.parentNode && el.parentNode.querySelectorAll) {
+        var external = el.parentNode.querySelectorAll('[data-cf-for="' + domId + '"]');
+        for (var e = 0; e < external.length; e++) {
+          external[e].remove();
+        }
+      }
+      var existing = el.querySelectorAll(':scope > .cf-collapsed-bar, :scope > .cf-badge-bar, :scope > .cf-xhs-badge-overlay, :scope > .cf-xhs-mask-overlay, :scope > .cf-xhs-ghost-tap-shield, :scope > .cf-xhs-ghost-pill, :scope > .cf-factcheck-box');
+      for (var i = 0; i < existing.length; i++) {
+        existing[i].remove();
+      }
+      var hidden = el.querySelectorAll(':scope > .cf-hidden-content');
+      for (var j = 0; j < hidden.length; j++) {
+        hidden[j].classList.remove('cf-hidden-content');
+      }
+      var dimmed = el.querySelectorAll(':scope > .cf-xhs-dimmed');
+      for (var k = 0; k < dimmed.length; k++) {
+        dimmed[k].classList.remove('cf-xhs-dimmed');
+      }
+      var softDimmed = el.querySelectorAll(':scope > .cf-xhs-soft-dim');
+      for (var s = 0; s < softDimmed.length; s++) {
+        softDimmed[s].classList.remove('cf-xhs-soft-dim');
+      }
+      var ghosted = el.querySelectorAll(':scope > .cf-xhs-ghost-blur');
+      for (var g = 0; g < ghosted.length; g++) {
+        ghosted[g].classList.remove('cf-xhs-ghost-blur');
+      }
+      el.removeAttribute('data-cf-ghost');
+      el.removeAttribute('data-cf-stealth-hidden');
+      el.classList.remove('cf-hidden-content', 'cf-stealth-hidden', 'cf-xhs-card-flagged', 'cf-x-tweet-flagged', 'cf-feed-flagged');
+      el.style.boxShadow = '';
+      el.style.borderLeft = '';
+      el.style.backgroundColor = '';
+    } finally {
+      if (!wasRendering) {
+        if (state.observer) state.observer.takeRecords();
+        state.isRendering = false;
       }
     }
-    var existing = el.querySelectorAll(':scope > .cf-collapsed-bar, :scope > .cf-badge-bar, :scope > .cf-xhs-badge-overlay, :scope > .cf-xhs-mask-overlay, :scope > .cf-xhs-ghost-tap-shield, :scope > .cf-xhs-ghost-pill, :scope > .cf-factcheck-box');
-    for (var i = 0; i < existing.length; i++) {
-      existing[i].remove();
-    }
-    var hidden = el.querySelectorAll(':scope > .cf-hidden-content');
-    for (var j = 0; j < hidden.length; j++) {
-      hidden[j].classList.remove('cf-hidden-content');
-    }
-    var dimmed = el.querySelectorAll(':scope > .cf-xhs-dimmed');
-    for (var k = 0; k < dimmed.length; k++) {
-      dimmed[k].classList.remove('cf-xhs-dimmed');
-    }
-    var softDimmed = el.querySelectorAll(':scope > .cf-xhs-soft-dim');
-    for (var s = 0; s < softDimmed.length; s++) {
-      softDimmed[s].classList.remove('cf-xhs-soft-dim');
-    }
-    var ghosted = el.querySelectorAll(':scope > .cf-xhs-ghost-blur');
-    for (var g = 0; g < ghosted.length; g++) {
-      ghosted[g].classList.remove('cf-xhs-ghost-blur');
-    }
-    el.removeAttribute('data-cf-ghost');
-    el.removeAttribute('data-cf-stealth-hidden');
-    el.classList.remove('cf-hidden-content', 'cf-stealth-hidden', 'cf-xhs-card-flagged', 'cf-x-tweet-flagged', 'cf-feed-flagged');
-    el.style.boxShadow = '';
-    el.style.borderLeft = '';
-    el.style.backgroundColor = '';
   }
 
   function renderElement(domId) {
+    if (state.isRendering) return;
+    state.isRendering = true;
+    try {
+      renderElementInner(domId);
+    } finally {
+      if (state.observer) state.observer.takeRecords();
+      state.isRendering = false;
+    }
+  }
+
+  function renderElementInner(domId) {
     var el = document.querySelector('[data-cf-id="' + domId + '"]');
     if (!el) return;
     clearElementUI(el);
@@ -1314,7 +1354,29 @@ object WebFeedInjector {
     scheduleScan(220);
   }
 
-  state.observer = new MutationObserver(function() {
+  state.observer = new MutationObserver(function(mutations) {
+    if (state.isRendering) return;
+    var hasExternalChange = false;
+    for (var m = 0; m < mutations.length; m++) {
+      var mut = mutations[m];
+      var added = mut.addedNodes;
+      for (var a = 0; a < added.length; a++) {
+        if (!isClearFeedNode(added[a])) {
+          hasExternalChange = true;
+          break;
+        }
+      }
+      if (hasExternalChange) break;
+      var removed = mut.removedNodes;
+      for (var d = 0; d < removed.length; d++) {
+        if (!isClearFeedNode(removed[d])) {
+          hasExternalChange = true;
+          break;
+        }
+      }
+      if (hasExternalChange) break;
+    }
+    if (!hasExternalChange) return;
     applyCachedVerdictsFast();
     scheduleScan(220);
   });

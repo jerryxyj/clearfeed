@@ -374,6 +374,8 @@ class WebBridgeProtocolTest {
         assertTrue(script.contains("verdictsByKey"))
         assertTrue(script.contains("applyCachedVerdictsFast"))
         assertTrue(script.contains("requestAnimationFrame"))
+        assertTrue(script.contains("takeRecords"))
+        assertTrue(script.contains("data-cf-href"))
         assertTrue(script.contains("extractPrimaryImageUrl"))
         assertTrue(script.contains("SUSPECTED_MISINFO"))
 
