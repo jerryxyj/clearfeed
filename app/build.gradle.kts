@@ -63,6 +63,12 @@ android {
         buildConfig = true
     }
 
+    dependenciesInfo {
+        // Disable Google-encrypted dependency metadata block for IzzyOnDroid / F-Droid compatibility
+        includeInApk = false
+        includeInBundle = false
+    }
+
     testOptions {
         unitTests.isReturnDefaultValues = true
     }
