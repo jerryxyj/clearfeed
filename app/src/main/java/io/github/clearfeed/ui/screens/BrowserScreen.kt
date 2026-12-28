@@ -111,6 +111,8 @@ class ClearFeedBrowserState(
         private set
     var desktopMode by mutableStateOf(initialUrl?.let { WebUrlPolicy.recommendedDesktopMode(it) } ?: false)
         private set
+    var wideDesktopViewport by mutableStateOf(false)
+        private set
     var isEvaluating by mutableStateOf(false)
         private set
     var pageScannedCount by mutableIntStateOf(0)
@@ -281,6 +283,7 @@ class ClearFeedBrowserState(
             override fun onPageCommitVisible(view: WebView?, url: String?) {
                 super.onPageCommitVisible(view, url)
                 isSwitchingSite = false
+                applyDesktopViewportOverride(view, url ?: currentUrl)
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
@@ -289,6 +292,7 @@ class ClearFeedBrowserState(
                 if (!url.isNullOrBlank()) currentUrl = url
                 canGoBack = view?.canGoBack() == true
                 runCatching { CookieManager.getInstance().flush() }
+                applyDesktopViewportOverride(view, url ?: currentUrl)
                 injectFilterScript(view)
             }
 
@@ -307,6 +311,7 @@ class ClearFeedBrowserState(
                 super.doUpdateVisitedHistory(view, url, isReload)
                 if (!url.isNullOrBlank()) currentUrl = url
                 canGoBack = view?.canGoBack() == true
+                applyDesktopViewportOverride(view, url ?: currentUrl)
                 injectFilterScript(view)
             }
         }
@@ -337,6 +342,16 @@ class ClearFeedBrowserState(
         applyViewportSettings(webView.settings, isDesktop)
     }
 
+    private fun applyDesktopViewportOverride(view: WebView? = webView, url: String? = currentUrl) {
+        if (!desktopMode) return
+        val isXhsAuth = WebUrlPolicy.detectPlatform(url) == SocialPlatform.XIAOHONGSHU &&
+            WebUrlPolicy.isAuthPage(url)
+        val script = WebFeedInjector.buildViewportOverrideScript(
+            forceWideDesktop = wideDesktopViewport || isXhsAuth
+        )
+        view?.evaluateJavascript(script, null)
+    }
+
     private fun dismissPopup() {
         val dialog = activePopupDialog
         val popup = activePopupWebView
@@ -351,6 +366,7 @@ class ClearFeedBrowserState(
         pageScannedCount = 0
         pageFlaggedCount = 0
         lastError = null
+        wideDesktopViewport = false
         bridge.resetPageCounters()
         isSwitchingSite = true
         isLoadingPage = true
@@ -358,6 +374,30 @@ class ClearFeedBrowserState(
         applyViewportMode(WebUrlPolicy.recommendedDesktopMode(url))
         currentUrl = url
         webView.loadUrl(url)
+    }
+
+    fun openXiaohongshuLogin() {
+        webView.stopLoading()
+        pageScannedCount = 0
+        pageFlaggedCount = 0
+        lastError = null
+        bridge.resetPageCounters()
+        isSwitchingSite = true
+        isLoadingPage = true
+        pageProgress = 10
+        if (!desktopMode) {
+            applyViewportMode(true)
+        }
+        currentUrl = WebUrlPolicy.REDNOTE_LOGIN_URL
+        webView.loadUrl(WebUrlPolicy.REDNOTE_LOGIN_URL)
+    }
+
+    fun toggleWideDesktopViewport() {
+        if (!desktopMode) {
+            applyViewportMode(true)
+        }
+        wideDesktopViewport = !wideDesktopViewport
+        applyDesktopViewportOverride(webView, currentUrl)
     }
 
     fun reload() {
@@ -375,6 +415,7 @@ class ClearFeedBrowserState(
     }
 
     fun toggleDesktopMode() {
+        wideDesktopViewport = false
         applyViewportMode(!desktopMode)
         reload()
     }
@@ -604,6 +645,46 @@ fun BrowserScreen(
                                     }
                                 )
                             }
+                            if (activePlatform == SocialPlatform.XIAOHONGSHU) {
+                                HorizontalDivider()
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = strings.xhsLoginMenuTitle,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    },
+                                    onClick = {
+                                        platformMenuExpanded = false
+                                        browserState.openXiaohongshuLogin()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = strings.wideDesktopMenuTitle,
+                                            style = MaterialTheme.typography.bodyMedium
+                                        )
+                                    },
+                                    trailingIcon = if (browserState.wideDesktopViewport) {
+                                        {
+                                            Icon(
+                                                imageVector = Icons.Default.Check,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    },
+                                    onClick = {
+                                        platformMenuExpanded = false
+                                        browserState.toggleWideDesktopViewport()
+                                    }
+                                )
+                            }
                         }
                     }
 
@@ -700,12 +781,15 @@ fun BrowserScreen(
         }
 
         if (loginHintText != null && loginHintKey != dismissedHintKey) {
+            val showXhsQuickActions = activePlatform == SocialPlatform.XIAOHONGSHU &&
+                !WebUrlPolicy.isAuthPage(browserState.currentUrl)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f))
                     .padding(horizontal = 10.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
                     text = loginHintText,
@@ -715,6 +799,18 @@ fun BrowserScreen(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
+                if (showXhsQuickActions) {
+                    CompactModeChip(
+                        label = strings.loginBtnChip,
+                        selected = true,
+                        onClick = { browserState.openXiaohongshuLogin() }
+                    )
+                    CompactModeChip(
+                        label = strings.widePcChip,
+                        selected = browserState.wideDesktopViewport,
+                        onClick = { browserState.toggleWideDesktopViewport() }
+                    )
+                }
                 IconButton(
                     onClick = { dismissedHintKey = loginHintKey },
                     modifier = Modifier.size(24.dp)

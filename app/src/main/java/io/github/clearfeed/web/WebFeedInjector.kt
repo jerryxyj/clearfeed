@@ -14,6 +14,42 @@ object WebFeedInjector {
         return "if (window.__clearFeedSetConfig) { window.__clearFeedSetConfig('$safeMode', $enableFiltering, $isZh); }"
     }
 
+    fun buildViewportOverrideScript(forceWideDesktop: Boolean): String {
+        return if (forceWideDesktop) {
+            """
+(function() {
+  var head = document.head || document.getElementsByTagName('head')[0];
+  if (!head) return;
+  var w = Math.min(window.screen.width || 412, window.innerWidth || 412);
+  var scale = Math.max(0.28, Math.min(1, (w / 1080))).toFixed(2);
+  var content = 'width=1080, initial-scale=' + scale + ', minimum-scale=0.25, maximum-scale=3.0, user-scalable=yes';
+  var meta = document.querySelector('meta[name="viewport"]');
+  if (!meta) {
+    meta = document.createElement('meta');
+    meta.name = 'viewport';
+    head.appendChild(meta);
+  }
+  meta.setAttribute('content', content);
+})();
+            """.trimIndent()
+        } else {
+            """
+(function() {
+  var head = document.head || document.getElementsByTagName('head')[0];
+  if (!head) return;
+  var content = 'width=device-width, initial-scale=1, minimum-scale=0.35, maximum-scale=3.0, user-scalable=yes';
+  var meta = document.querySelector('meta[name="viewport"]');
+  if (!meta) {
+    meta = document.createElement('meta');
+    meta.name = 'viewport';
+    head.appendChild(meta);
+  }
+  meta.setAttribute('content', content);
+})();
+            """.trimIndent()
+        }
+    }
+
     fun buildBootstrapScript(
         displayMode: String,
         enableFiltering: Boolean,

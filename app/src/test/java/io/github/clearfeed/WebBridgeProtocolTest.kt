@@ -232,6 +232,16 @@ class WebBridgeProtocolTest {
         assertTrue(WebUrlPolicy.isAuthPage("https://www.zhihu.com/signin?next=%2F"))
         assertTrue(WebUrlPolicy.isAuthPage("https://www.reddit.com/register/"))
         assertTrue(WebUrlPolicy.isAuthPage("https://www.instagram.com/accounts/login/"))
+        assertEquals(SocialPlatform.XIAOHONGSHU, WebUrlPolicy.detectPlatform(WebUrlPolicy.REDNOTE_LOGIN_URL))
+        assertTrue(WebUrlPolicy.isAuthPage(WebUrlPolicy.REDNOTE_LOGIN_URL))
+
+        val wideViewportJs = WebFeedInjector.buildViewportOverrideScript(forceWideDesktop = true)
+        assertTrue(wideViewportJs.contains("width=1080"))
+        assertTrue(wideViewportJs.contains("user-scalable=yes"))
+
+        val readViewportJs = WebFeedInjector.buildViewportOverrideScript(forceWideDesktop = false)
+        assertTrue(readViewportJs.contains("width=device-width"))
+        assertTrue(readViewportJs.contains("user-scalable=yes"))
     }
 
     @Test

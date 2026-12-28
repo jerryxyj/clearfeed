@@ -64,6 +64,7 @@ data class ExternalAppLaunchPlan(
 object WebUrlPolicy {
     const val X_URL = "https://x.com/home"
     const val XHS_URL = "https://www.xiaohongshu.com/explore"
+    const val REDNOTE_LOGIN_URL = "https://www.rednote.com/login?redirectPath=https%3A%2F%2Fwww.rednote.com%2Fexplore"
     const val REDDIT_URL = "https://www.reddit.com/"
     const val THREADS_URL = "https://www.threads.net/"
     const val BLUESKY_URL = "https://bsky.app/"
