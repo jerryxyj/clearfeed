@@ -11,6 +11,27 @@
 
 ---
 
+## Screenshots (Stealth Mode on RedNote)
+
+<table>
+  <tr>
+    <td align="center">
+      <img src="./docs/screenshots/rednote-stealth-ads.png" width="240" alt="Stealth mode frosting soft-ad and affiliate bait" /><br />
+      <sub>Soft-ad & affiliate bait frosted calmly with concise reasons</sub>
+    </td>
+    <td align="center">
+      <img src="./docs/screenshots/rednote-stealth-misinfo.png" width="240" alt="Suspected misinfo and finance funnel filtered" /><br />
+      <sub>Suspected misinfo & finance funnel filtered (tap to verify)</sub>
+    </td>
+    <td align="center">
+      <img src="./docs/screenshots/rednote-stealth-feed.png" width="240" alt="Multiple ads cleaned while keeping genuine posts" /><br />
+      <sub>Multiple disguised ads cleaned; real travel posts stay untouched</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
 ## Key Features
 
 - **Dual-Engine Design (Corporate MDM Friendly)**

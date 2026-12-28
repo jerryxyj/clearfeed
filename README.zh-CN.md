@@ -11,6 +11,27 @@
 
 ---
 
+## 实机效果（小红书「静默净化」模式）
+
+<table>
+  <tr>
+    <td align="center">
+      <img src="./docs/screenshots/rednote-stealth-ads.png" width="240" alt="静默模式：软广与引流毛玻璃隐藏" /><br />
+      <sub>软广与私域引流收成毛玻璃，轻柔注明过滤原因</sub>
+    </td>
+    <td align="center">
+      <img src="./docs/screenshots/rednote-stealth-misinfo.png" width="240" alt="疑似不实与金融引流识别" /><br />
+      <sub>疑似不实与金融引流识别（轻触可核查/查看）</sub>
+    </td>
+    <td align="center">
+      <img src="./docs/screenshots/rednote-stealth-feed.png" width="240" alt="多条暗广同时净化，保留真实分享" /><br />
+      <sub>法律/简历/伪科普暗广同步净化，真实游记不受影响</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
 ## 核心特性
 
 - **双引擎自由选择（兼容企业 MDM 策略）**
