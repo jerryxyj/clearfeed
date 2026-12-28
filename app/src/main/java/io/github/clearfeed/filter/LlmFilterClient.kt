@@ -5,23 +5,27 @@ import io.github.clearfeed.model.ExtractedPost
 import io.github.clearfeed.model.FactCheckResult
 import io.github.clearfeed.model.FilterCategory
 import io.github.clearfeed.model.FilterVerdict
+import io.github.clearfeed.model.TokenUsage
 import kotlinx.serialization.Serializable
 
 interface LlmFilterClient {
     suspend fun classifyBatch(
         posts: List<ExtractedPost>,
-        settings: AppSettings
+        settings: AppSettings,
+        onUsage: ((TokenUsage) -> Unit)? = null
     ): Result<List<FilterVerdict>>
 
     suspend fun classifyPostWithImage(
         post: ExtractedPost,
         jpegBytes: ByteArray,
-        settings: AppSettings
+        settings: AppSettings,
+        onUsage: ((TokenUsage) -> Unit)? = null
     ): Result<FilterVerdict>
 
     suspend fun factCheckPost(
         post: ExtractedPost,
-        settings: AppSettings
+        settings: AppSettings,
+        onUsage: ((TokenUsage) -> Unit)? = null
     ): Result<FactCheckResult>
 }
 

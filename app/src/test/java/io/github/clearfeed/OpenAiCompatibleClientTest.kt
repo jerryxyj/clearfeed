@@ -8,6 +8,7 @@ import io.github.clearfeed.model.LlmProvider
 import io.github.clearfeed.model.NodeBounds
 import io.github.clearfeed.model.ScreenContext
 import io.github.clearfeed.model.SocialPlatform
+import io.github.clearfeed.model.TokenUsage
 import kotlinx.coroutines.test.runTest
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -36,6 +37,10 @@ class OpenAiCompatibleClientTest {
     fun classifyBatch_callsChatCompletionsAndParsesResponse() = runTest {
         val responseBody = """
             {
+              "usage": {
+                "prompt_tokens": 300,
+                "completion_tokens": 50
+              },
               "choices": [
                 {
                   "message": {
@@ -62,8 +67,12 @@ class OpenAiCompatibleClientTest {
             bounds = NodeBounds(0, 0, 1080, 400)
         )
 
-        val res = client.classifyBatch(listOf(post), settings)
+        var capturedUsage: TokenUsage? = null
+        val res = client.classifyBatch(listOf(post), settings) { capturedUsage = it }
         assertTrue(res.isSuccess)
+        assertEquals(300L, capturedUsage?.inputTokens)
+        assertEquals(50L, capturedUsage?.outputTokens)
+        assertTrue((capturedUsage?.estimatedCostUsd ?: 0.0) > 0.0)
         val list = res.getOrThrow()
         assertEquals(1, list.size)
         assertEquals(FilterCategory.SUSPECTED_MISINFO, list[0].category)

@@ -1,17 +1,51 @@
 package io.github.clearfeed.model
 
+import java.util.Locale
+
+enum class AppLanguage {
+    SYSTEM,
+    EN,
+    ZH;
+
+    fun isChinese(locale: Locale = Locale.getDefault()): Boolean {
+        return when (this) {
+            ZH -> true
+            EN -> false
+            SYSTEM -> locale.language.lowercase(Locale.ROOT).startsWith("zh")
+        }
+    }
+}
+
 enum class LlmProvider(val displayName: String) {
     GEMINI("Gemini API (推荐 · 支持联网辟谣)"),
-    OPENAI_COMPATIBLE("OpenAI 兼容接口 (DeepSeek / Ollama)")
+    OPENAI_COMPATIBLE("OpenAI 兼容接口 (DeepSeek / Ollama)");
+
+    fun localizedName(isZh: Boolean): String = when (this) {
+        GEMINI -> if (isZh) "Gemini API (推荐 · 支持联网辟谣)" else "Gemini API (Recommended · Search Grounding)"
+        OPENAI_COMPATIBLE -> if (isZh) "OpenAI 兼容接口 (DeepSeek / Ollama)" else "OpenAI-Compatible (DeepSeek / Ollama)"
+    }
 }
 
 enum class AnchoredOverlayMode(val displayName: String, val description: String) {
     OFF("关闭", "仅使用顶部灵动岛提醒"),
     BADGE("右上角微角标", "在命中帖子右上角贴合半透明标签"),
-    MASK("整帖半透明遮罩", "用深色遮罩折叠命中帖子，手指可照常划过")
+    MASK("整帖半透明遮罩", "用深色遮罩折叠命中帖子，手指可照常划过");
+
+    fun localizedName(isZh: Boolean): String = when (this) {
+        OFF -> if (isZh) "关闭" else "Off"
+        BADGE -> if (isZh) "右上角微角标" else "Corner Badge"
+        MASK -> if (isZh) "整帖半透明遮罩" else "Collapse Mask"
+    }
+
+    fun localizedDescription(isZh: Boolean): String = when (this) {
+        OFF -> if (isZh) "仅使用顶部灵动岛提醒" else "Only show top capsule notifications"
+        BADGE -> if (isZh) "在命中帖子右上角贴合半透明标签" else "Show a compact badge over flagged posts"
+        MASK -> if (isZh) "用深色遮罩折叠命中帖子，手指可照常划过" else "Collapse/dim flagged posts with tap-through mask"
+    }
 }
 
 data class AppSettings(
+    val appLanguage: AppLanguage = AppLanguage.SYSTEM,
     val enableX: Boolean = true,
     val enableXiaohongshu: Boolean = true,
     val enableSimulatorOverlay: Boolean = true,
@@ -21,6 +55,8 @@ data class AppSettings(
     val anchoredOverlayMode: AnchoredOverlayMode = AnchoredOverlayMode.BADGE,
     val enableFactCheckButton: Boolean = true,
     val enableAutoSwipeAds: Boolean = false,
+    val enableAuthorAutoBlock: Boolean = true,
+    val authorAutoBlockThreshold: Int = 3,
     val confidenceThreshold: Float = 0.72f,
     val llmProvider: LlmProvider = LlmProvider.GEMINI,
     val geminiApiKey: String = "",

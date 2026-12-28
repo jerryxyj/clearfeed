@@ -5,6 +5,8 @@ import io.github.clearfeed.model.ExtractedPost
 import io.github.clearfeed.model.FactCheckResult
 import io.github.clearfeed.model.FactCheckStatus
 import io.github.clearfeed.model.FilterVerdict
+import io.github.clearfeed.model.TokenCostEstimator
+import io.github.clearfeed.model.TokenUsage
 import io.github.clearfeed.model.VerdictSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -19,6 +21,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
@@ -38,18 +41,20 @@ class GeminiInteractionsClient(
 
     override suspend fun classifyBatch(
         posts: List<ExtractedPost>,
-        settings: AppSettings
+        settings: AppSettings,
+        onUsage: ((TokenUsage) -> Unit)?
     ): Result<List<FilterVerdict>> = withContext(Dispatchers.IO) {
         if (posts.isEmpty()) return@withContext Result.success(emptyList())
         if (settings.geminiApiKey.isBlank()) {
-            return@withContext Result.failure(IllegalStateException("未配置 Gemini API Key"))
+            return@withContext Result.failure(IllegalStateException("Missing Gemini API Key"))
         }
 
+        val isZh = settings.appLanguage.isChinese()
         val payload = buildJsonObject {
             put("model", settings.geminiFastModel)
             put("store", false)
             put("system_instruction", PromptTemplates.buildScreeningSystemInstruction(settings))
-            put("input", PromptTemplates.buildBatchInputJson(posts))
+            put("input", PromptTemplates.buildBatchInputJson(posts, isZh))
             putJsonObject("generation_config") {
                 put("max_output_tokens", 700)
                 if (!settings.geminiFastModel.contains("flash-lite", ignoreCase = true)) {
@@ -59,10 +64,12 @@ class GeminiInteractionsClient(
             put("response_format", buildBatchVerdictSchema())
         }
 
-        val factCheckClient = httpClient.newBuilder()
-            .readTimeout(50, TimeUnit.SECONDS)
-            .build()
-        val textResult = postInteraction(payload, settings.geminiApiKey, client = factCheckClient)
+        val textResult = postInteraction(
+            payload = payload,
+            apiKey = settings.geminiApiKey,
+            modelName = settings.geminiFastModel,
+            onUsage = onUsage
+        )
         textResult.mapCatching { outputText ->
             val clean = LlmJsonHelpers.stripMarkdownFence(outputText)
             val envelope = json.decodeFromString<BatchVerdictEnvelope>(clean)
@@ -73,7 +80,7 @@ class GeminiInteractionsClient(
                     postIdHash = post.postIdHash,
                     category = LlmJsonHelpers.parseCategory(item.category),
                     confidence = item.confidence.coerceIn(0f, 1f),
-                    reason = item.reason.trim().ifBlank { "AI 综合判定" }.take(28),
+                    reason = item.reason.trim().ifBlank { if (isZh) "AI 综合判定" else "AI verdict" }.take(36),
                     source = VerdictSource.L2_LLM,
                     platform = post.platform,
                     previewText = post.content.take(200),
@@ -86,20 +93,24 @@ class GeminiInteractionsClient(
     override suspend fun classifyPostWithImage(
         post: ExtractedPost,
         jpegBytes: ByteArray,
-        settings: AppSettings
+        settings: AppSettings,
+        onUsage: ((TokenUsage) -> Unit)?
     ): Result<FilterVerdict> = withContext(Dispatchers.IO) {
         if (settings.geminiApiKey.isBlank()) {
-            return@withContext Result.failure(IllegalStateException("未配置 Gemini API Key"))
+            return@withContext Result.failure(IllegalStateException("Missing Gemini API Key"))
         }
 
+        val isZh = settings.appLanguage.isChinese()
         val base64Image = Base64.getEncoder().encodeToString(jpegBytes)
+        val promptText = if (isZh) {
+            "请结合截图中的文字与图文内容，判断该小红书笔记是否为软广/硬广/引流/疑似不实信息。id=\"${post.postIdHash}\", 文字预览=\"${post.content.take(180)}\""
+        } else {
+            "Analyze the screenshot text and visuals to determine if this post is a hard ad, soft ad, affiliate bait, or suspected misinfo. id=\"${post.postIdHash}\", preview=\"${post.content.take(180)}\""
+        }
         val inputArray = buildJsonArray {
             addJsonObject {
                 put("type", "text")
-                put(
-                    "text",
-                    "请结合截图中的文字与图文内容，判断该小红书笔记是否为软广/硬广/引流/疑似不实信息。id=\"${post.postIdHash}\", 文字预览=\"${post.content.take(180)}\""
-                )
+                put("text", promptText)
             }
             addJsonObject {
                 put("type", "image")
@@ -122,21 +133,23 @@ class GeminiInteractionsClient(
             put("response_format", buildBatchVerdictSchema())
         }
 
-        val factCheckClient = httpClient.newBuilder()
-            .readTimeout(50, TimeUnit.SECONDS)
-            .build()
-        val textResult = postInteraction(payload, settings.geminiApiKey, client = factCheckClient)
+        val textResult = postInteraction(
+            payload = payload,
+            apiKey = settings.geminiApiKey,
+            modelName = settings.geminiFastModel,
+            onUsage = onUsage
+        )
         textResult.mapCatching { outputText ->
             val clean = LlmJsonHelpers.stripMarkdownFence(outputText)
             val envelope = json.decodeFromString<BatchVerdictEnvelope>(clean)
             val item = envelope.results.firstOrNull { it.id == post.postIdHash }
                 ?: envelope.results.firstOrNull()
-                ?: throw IllegalStateException("多模态响应未返回判定项")
+                ?: throw IllegalStateException("Multimodal response contained no verdict")
             FilterVerdict(
                 postIdHash = post.postIdHash,
                 category = LlmJsonHelpers.parseCategory(item.category),
                 confidence = item.confidence.coerceIn(0f, 1f),
-                reason = item.reason.trim().ifBlank { "截图图文鉴广" }.take(28),
+                reason = item.reason.trim().ifBlank { if (isZh) "截图图文鉴广" else "Vision ad check" }.take(36),
                 source = VerdictSource.L2_MULTIMODAL,
                 platform = post.platform,
                 previewText = post.content.take(200),
@@ -147,17 +160,19 @@ class GeminiInteractionsClient(
 
     override suspend fun factCheckPost(
         post: ExtractedPost,
-        settings: AppSettings
+        settings: AppSettings,
+        onUsage: ((TokenUsage) -> Unit)?
     ): Result<FactCheckResult> = withContext(Dispatchers.IO) {
         if (settings.geminiApiKey.isBlank()) {
-            return@withContext Result.failure(IllegalStateException("未配置 Gemini API Key"))
+            return@withContext Result.failure(IllegalStateException("Missing Gemini API Key"))
         }
 
+        val isZh = settings.appLanguage.isChinese()
         val payload = buildJsonObject {
             put("model", settings.geminiFactCheckModel)
             put("store", false)
-            put("system_instruction", PromptTemplates.buildFactCheckSystemInstruction())
-            put("input", PromptTemplates.buildFactCheckInput(post))
+            put("system_instruction", PromptTemplates.buildFactCheckSystemInstruction(isZh))
+            put("input", PromptTemplates.buildFactCheckInput(post, isZh))
             putJsonArray("tools") {
                 addJsonObject {
                     put("type", "google_search")
@@ -172,7 +187,13 @@ class GeminiInteractionsClient(
         val factCheckClient = httpClient.newBuilder()
             .readTimeout(50, TimeUnit.SECONDS)
             .build()
-        val textResult = postInteraction(payload, settings.geminiApiKey, client = factCheckClient)
+        val textResult = postInteraction(
+            payload = payload,
+            apiKey = settings.geminiApiKey,
+            modelName = settings.geminiFactCheckModel,
+            client = factCheckClient,
+            onUsage = onUsage
+        )
         textResult.mapCatching { outputText ->
             val clean = LlmJsonHelpers.stripMarkdownFence(outputText)
             runCatching {
@@ -190,7 +211,9 @@ class GeminiInteractionsClient(
     private fun postInteraction(
         payload: JsonObject,
         apiKey: String,
-        client: OkHttpClient = httpClient
+        modelName: String,
+        client: OkHttpClient = httpClient,
+        onUsage: ((TokenUsage) -> Unit)? = null
     ): Result<String> {
         val url = "${baseUrl.trimEnd('/')}/v1beta/interactions"
         val body = payload.toString().toRequestBody(JSON_MEDIA_TYPE)
@@ -210,22 +233,43 @@ class GeminiInteractionsClient(
                         LlmJsonHelpers.humanReadableHttpError(response.code, rawBody)
                     )
                 }
-                extractModelOutputText(rawBody)
+                val root = json.parseToJsonElement(rawBody).jsonObject
+                extractUsage(root, modelName)?.let { usage ->
+                    onUsage?.invoke(usage)
+                }
+                extractModelOutputText(root)
             }
         }
     }
 
-    internal fun extractModelOutputText(rawJson: String): String {
-        val root = json.parseToJsonElement(rawJson).jsonObject
-        val steps = root["steps"]?.jsonArray
-            ?: throw IllegalStateException("Gemini 响应缺少 steps 字段")
+    internal fun extractUsage(root: JsonObject, modelName: String): TokenUsage? {
+        val usageObj = root["usage"]?.jsonObject ?: return null
+        val input = usageObj["total_input_tokens"]?.jsonPrimitive?.longOrNull ?: 0L
+        val output = usageObj["total_output_tokens"]?.jsonPrimitive?.longOrNull ?: 0L
+        val thought = usageObj["total_thought_tokens"]?.jsonPrimitive?.longOrNull ?: 0L
+        if (input + output + thought <= 0L) return null
+        val cost = TokenCostEstimator.estimateUsd(modelName, input, output, thought)
+        return TokenUsage(
+            inputTokens = input,
+            outputTokens = output,
+            thoughtTokens = thought,
+            estimatedCostUsd = cost
+        )
+    }
 
-        // Collect text from trailing model_output step(s)
+    internal fun extractModelOutputText(rawJson: String): String {
+        return extractModelOutputText(json.parseToJsonElement(rawJson).jsonObject)
+    }
+
+    private fun extractModelOutputText(root: JsonObject): String {
+        val steps = root["steps"]?.jsonArray
+            ?: throw IllegalStateException("Gemini response missing steps field")
+
         val modelSteps = steps.filter { step ->
             step.jsonObject["type"]?.jsonPrimitive?.contentOrNull == "model_output"
         }
         val targetStep = modelSteps.lastOrNull()?.jsonObject
-            ?: throw IllegalStateException("Gemini 响应未包含 model_output")
+            ?: throw IllegalStateException("Gemini response missing model_output step")
 
         val contentArray = targetStep["content"]?.jsonArray ?: JsonArray(emptyList())
         val text = contentArray.mapNotNull { item ->
@@ -238,7 +282,7 @@ class GeminiInteractionsClient(
         }.joinToString("")
 
         if (text.isBlank()) {
-            throw IllegalStateException("Gemini 返回文本为空")
+            throw IllegalStateException("Gemini returned empty text")
         }
         return text
     }

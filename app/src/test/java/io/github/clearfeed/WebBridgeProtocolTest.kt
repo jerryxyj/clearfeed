@@ -1,5 +1,6 @@
 package io.github.clearfeed
 
+import io.github.clearfeed.model.AppLanguage
 import io.github.clearfeed.model.AppSettings
 import io.github.clearfeed.model.FilterCategory
 import io.github.clearfeed.model.FilterVerdict
@@ -81,6 +82,32 @@ class WebBridgeProtocolTest {
         )
         assertEquals("twitter://status?status_id=1876543210987654321", xTweet?.primarySchemeUri)
         assertEquals("com.twitter.android", xTweet?.targetPackage)
+    }
+
+    @Test
+    fun webLocalization_switchesBetweenEnglishAndChineseLabels() {
+        val enSettings = AppSettings(appLanguage = AppLanguage.EN, confidenceThreshold = 0.7f)
+        val verdict = FilterVerdict(
+            postIdHash = "h_en",
+            category = FilterCategory.SOFT_AD,
+            confidence = 0.90f,
+            reason = "Disguised ad",
+            source = VerdictSource.AUTHOR_BLOCKLIST,
+            platform = SocialPlatform.X,
+            previewText = "Buy now",
+            author = "@promo"
+        )
+        val enJson = WebBridgeProtocol.formatVerdictsJson(listOf("cf_1" to verdict), enSettings)
+        val enItem = json.parseToJsonElement(enJson).jsonArray[0].jsonObject
+        assertEquals("Soft Ad", enItem["categoryLabel"]?.jsonPrimitive?.content)
+        assertEquals("Author Blocklist", enItem["sourceLabel"]?.jsonPrimitive?.content)
+
+        val enScript = WebFeedInjector.buildBootstrapScript("MASK", true, isZh = false)
+        assertTrue(enScript.contains("isZh: false"))
+        assertTrue(enScript.contains("Not an Ad"))
+        assertTrue(enScript.contains("Expand"))
+        assertTrue(enScript.contains(".cf-xhs-badge-overlay"))
+        assertTrue(enScript.contains(".cf-xhs-card-flagged"))
     }
 
     @Test
