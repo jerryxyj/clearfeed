@@ -25,6 +25,8 @@
   3. **L3 Live Fact-Checking**: Tapping **`🔍 Fact-Check`** invokes **`gemini-helium` + Google Search Grounding** to verify claims against web sources and display citations inline.
 - **Local SQLite Hash Cache, Author Auto-Block & Token Tracking**: Caches all verdicts locally (including normal posts) for 0ms repeat hits, auto-blocks repeat promo authors after a configurable threshold (**0ms / 0 tokens**), tracks API token usage & estimated USD cost, and provides one-tap false-positive whitelisting/unblocking in the History tab.
 - **Bilingual In-App UI (i18n)**: Switch between **System / English / 简体中文** directly in Settings — instantly updating Compose UI, injected WebView DOM buttons, overlays, and LLM prompt/reason language.
+- **Shareable Rule Packs (Import / Export + Presets)**: Export, copy, share, or import keywords, custom prompts, and blocked promo authors as clean JSON (strictly excludes API keys). Ships with 3 built-in starter presets for instant 1-tap setup.
+- **In-App Update Checker & Tiny R8 APK (~2.7 MB)**: Checks GitHub Releases for newer versions right from Settings with one-tap APK downloads. R8 minification & resource shrinking cut release APK size from ~26 MB down to **~2.7 MB**.
 - **Built-in Simulator**: Preview capsules, badges, and collapse masks without opening third-party apps.
 - **BYOK (Bring Your Own Key)**: Zero backend servers. Your API key stays exclusively in app-private local storage.
 
@@ -62,17 +64,17 @@ flowchart LR
 ## Quick Start
 
 1. **Download APK (Recommended)**
-   - Grab the latest `ClearFeed-v0.3.0-debug.apk` (with `SHA256SUMS.txt`) from [GitHub Releases](https://github.com/jerryxyj/clearfeed/releases), or build from source:
+   - Grab the latest **R8-shrunk `ClearFeed-v0.4.0.apk` (~2.7 MB)** (with `SHA256SUMS.txt`) from [GitHub Releases](https://github.com/jerryxyj/clearfeed/releases), or subscribe automatically with **[Obtainium](https://github.com/ImranR98/Obtainium)** using `https://github.com/jerryxyj/clearfeed`. Or build from source:
    ```bash
-   ./gradlew assembleDebug
+   ./gradlew assembleRelease
    ```
-   Source build output: `app/build/outputs/apk/debug/app-debug.apk`
+   Source build output: `app/build/outputs/apk/release/app-release.apk`
 2. **Install on Android** (Android 9 / API 28+; optional screenshot check requires Android 11+)
    ```bash
-   adb install -r ClearFeed-v0.3.0-debug.apk
+   adb install -r ClearFeed-v0.4.0.apk
    ```
 3. **Configure Your API Key (BYOK)**
-   - Open the **Settings** tab, choose **Gemini API** (default `gemini-3.5-flash-lite` + `gemini-helium`) or an **OpenAI-compatible API** (e.g. DeepSeek), enter your key, and tap **Test API Connection**.
+   - Open the **Settings** tab, choose **Gemini API** (free/low-cost key via [Google AI Studio](https://aistudio.google.com/apikey), default `gemini-3.5-flash-lite` + `gemini-helium`) or an **OpenAI-compatible API** (e.g. DeepSeek or local **Ollama**), enter your key, and tap **Test API Connection**.
 4. **Browse with AI Filtering (No Accessibility Required)**
    - On the Home tab, tap **X (Twitter)** or **Xiaohongshu** (or open the **Browser** tab), sign in, and ads/soft-ads will automatically collapse or display inline badges. Use the top bar to switch between **Mask / Badge / Pause**, **Mobile / PC** UA, or tap **`原App↗`** to open the current post in the official app to comment.
 5. **Optional: Native Accessibility Mode**

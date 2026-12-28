@@ -25,6 +25,8 @@
   3. **L3 联网搜索事实核查**：点击疑似不实胶囊上的「`🔍 核查`」时，调用 **`gemini-helium` + Google Search Grounding** 查证权威信源并弹窗展示结论与信源域名。
 - **本地 SQLite 哈希缓存、营销号自动拉黑与 Token 统计**：已判定帖子（含正常帖子）本地缓存 0ms 命中；同一营销账号累计命中广告达到阈值后自动拉黑（**0ms / 0 Token 秒拦**），并在首页展示真实 API Token 用量与预估美元花费，支持「记录」页一键加白名单/解除拉黑。
 - **App 内置中英双语切换（i18n）**：可在「设置」顶部一键切换 **`跟随系统 / English / 简体中文`**，同步切换界面文案、WebView 注入按钮、悬浮提示及 LLM Prompt/判定理由语言。
+- **可分享规则包（导入 / 导出 + 内置预设）**：一键导出、复制、分享或导入关键词、自定义 Prompt 与已拉黑营销号（JSON 格式，**绝不包含 API Key**）。内置 3 套中英双语开箱即用预设包。
+- **应用内检查更新 & 超轻量 R8 正式包（约 2.7 MB）**：在「设置」底部一键检查 GitHub Releases 新版本并直达 APK 下载；开启 R8 压缩与资源裁剪后安装包从 26 MB 缩减至 **约 2.7 MB**。
 - **内置模拟测试场**：无需打开第三方 App 即可直接预览胶囊、微角标与遮罩效果；开启无障碍后亦可在模拟页触发真实系统悬浮层。
 - **BYOK（自带 API Key）**：开源无中间服务器，API Key 仅保存在本机应用私有存储中。
 
@@ -62,17 +64,17 @@ flowchart LR
 ## 快速开始
 
 1. **直接下载 APK（推荐）**
-   - 前往 [GitHub Releases](https://github.com/jerryxyj/clearfeed/releases) 下载最新版 `ClearFeed-v0.3.0-debug.apk`（附带 `SHA256SUMS.txt` 校验文件），或自行从源码构建：
+   - 前往 [GitHub Releases](https://github.com/jerryxyj/clearfeed/releases) 下载最新版 **R8 压缩包 `ClearFeed-v0.4.0.apk`（约 2.7 MB）**（附带 `SHA256SUMS.txt` 校验文件），也可使用 **[Obtainium](https://github.com/ImranR98/Obtainium)** 订阅 `https://github.com/jerryxyj/clearfeed` 自动跟踪更新，或自行从源码构建：
    ```bash
-   ./gradlew assembleDebug
+   ./gradlew assembleRelease
    ```
-   源码构建产物路径：`app/build/outputs/apk/debug/app-debug.apk`
+   源码构建产物路径：`app/build/outputs/apk/release/app-release.apk`
 2. **安装到 Android 手机**（Android 9 / API 28+，纯图看图鉴广需 Android 11+）
    ```bash
-   adb install -r ClearFeed-v0.3.0-debug.apk
+   adb install -r ClearFeed-v0.4.0.apk
    ```
 3. **填写 API Key**
-   - 前往「设置」页面，选择 **Gemini API**（默认 `gemini-3.5-flash-lite` + `gemini-helium`）或 **OpenAI 兼容接口**（如 DeepSeek），填入 Key 后点击「测试 API 连接」。
+   - 前往「设置」页面，选择 **Gemini API**（可在 [Google AI Studio](https://aistudio.google.com/apikey) 获取免费/低价 Key，默认 `gemini-3.5-flash-lite` + `gemini-helium`）或 **OpenAI 兼容接口**（如 DeepSeek 或本地 **Ollama**），填入 Key 后点击「测试 API 连接」。
 4. **开始净化浏览（免无障碍 · 推荐）**
    - 在首页点击「刷 X (Twitter)」或「刷小红书」（或切到底部「浏览」Tab），登录账号后即可自动在页面内折叠/标注广告与疑似不实内容，支持顶部一键切换「折叠 / 角标 / 暂停」及「手机版 / PC版」UA。
 5. **可选：开启原生无障碍模式**
