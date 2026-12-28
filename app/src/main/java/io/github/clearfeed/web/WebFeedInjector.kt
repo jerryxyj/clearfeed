@@ -98,7 +98,7 @@ object WebFeedInjector {
       '.cf-xhs-soft-dim { opacity: 0.78 !important; transition: opacity 0.15s ease; }',
       '.cf-xhs-dimmed { opacity: 0.08 !important; filter: blur(6px) !important; pointer-events: none !important; }',
       '.cf-xhs-ghost-blur { filter: blur(14px) grayscale(95%) !important; opacity: 0.14 !important; pointer-events: none !important; transition: opacity 0.2s ease, filter 0.2s ease; }',
-      '[data-cf-ghost="1"] { position: relative !important; box-shadow: none !important; border: 1px dashed rgba(128, 134, 148, 0.26) !important; background: rgba(128, 134, 148, 0.08) !important; border-radius: 12px !important; overflow: hidden !important; box-sizing: border-box !important; }',
+      '[data-cf-ghost="1"] { box-shadow: none !important; border: 1px dashed rgba(128, 134, 148, 0.28) !important; background: rgba(128, 134, 148, 0.10) !important; border-radius: 12px !important; overflow: hidden !important; box-sizing: border-box !important; }',
       '[data-cf-ghost="1"] > *:not(.cf-xhs-ghost-tap-shield):not(.cf-xhs-ghost-pill) { opacity: 0.16 !important; filter: blur(12px) grayscale(100%) !important; pointer-events: none !important; transition: opacity 0.2s ease, filter 0.2s ease; }',
       '.cf-xhs-ghost-tap-shield {',
       '  position: absolute; inset: 0; z-index: 25; cursor: pointer; border-radius: 12px;',
@@ -315,7 +315,7 @@ object WebFeedInjector {
 
     for (var i = 0; i < cards.length; i++) {
       var card = cards[i];
-      if (card.getAttribute('data-cf-seen') === '1') continue;
+      if (hasNestedTaggedAncestor(card)) continue;
       if (!isNearViewport(card)) continue;
 
       var titleEl = card.querySelector('.title, a.title, .footer .title, [class*="title"]');
@@ -330,6 +330,24 @@ object WebFeedInjector {
       var imageUrl = extractPrimaryImageUrl(card, '.cover img, a.cover img');
       if (content.length < 4 && !hasAd && !imageUrl) continue;
 
+      var cardKey = postKey || (content.slice(0, 60) + '|' + imageUrl.slice(0, 60));
+      var prevKey = card.getAttribute('data-cf-post-key');
+      if (prevKey === cardKey) continue;
+      if (prevKey !== null && prevKey !== cardKey) {
+        var recycledId = card.getAttribute('data-cf-id');
+        if (recycledId) {
+          delete state.postsById[recycledId];
+          delete state.verdictsById[recycledId];
+          delete state.factChecksById[recycledId];
+          delete state.expandedById[recycledId];
+          delete state.ghostMenuById[recycledId];
+          delete state.whitelistedById[recycledId];
+        }
+        clearElementUI(card);
+        card.removeAttribute('data-cf-id');
+      }
+
+      card.setAttribute('data-cf-post-key', cardKey);
       card.setAttribute('data-cf-seen', '1');
       card.setAttribute('data-cf-kind', 'xhs-card');
       results.push({
