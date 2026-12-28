@@ -79,6 +79,7 @@ import io.github.clearfeed.data.VerdictCacheDatabase
 import io.github.clearfeed.filter.FilterPipeline
 import io.github.clearfeed.model.AnchoredOverlayMode
 import io.github.clearfeed.model.AppSettings
+import io.github.clearfeed.model.FilterCategory
 import io.github.clearfeed.model.FilterVerdict
 import io.github.clearfeed.model.SocialPlatform
 import io.github.clearfeed.ui.i18n.ClearFeedStrings
@@ -145,8 +146,11 @@ class ClearFeedBrowserState(
         scope = scope,
         onEvaluatingChange = { isEvaluating = it },
         onFlaggedItem = { verdict ->
-            toastVerdict = verdict
-            toastToken++
+            val currentMode = settingsRepository.getCurrent().anchoredOverlayMode
+            if (currentMode != AnchoredOverlayMode.STEALTH || verdict.category == FilterCategory.SUSPECTED_MISINFO) {
+                toastVerdict = verdict
+                toastToken++
+            }
         },
         onPageScannedDelta = { delta ->
             pageScannedCount += delta
@@ -156,7 +160,8 @@ class ClearFeedBrowserState(
         },
         onError = { msg ->
             lastError = msg
-        }
+        },
+        userAgentProvider = { webView.settings.userAgentString }
     )
 
     @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
@@ -750,6 +755,11 @@ fun BrowserScreen(
                         modifier = Modifier.weight(1f)
                     )
 
+                    CompactModeChip(
+                        label = strings.modeStealth,
+                        selected = settings.anchoredOverlayMode == AnchoredOverlayMode.STEALTH,
+                        onClick = { onUpdateSettings { it.copy(anchoredOverlayMode = AnchoredOverlayMode.STEALTH) } }
+                    )
                     CompactModeChip(
                         label = strings.modeMask,
                         selected = settings.anchoredOverlayMode == AnchoredOverlayMode.MASK,

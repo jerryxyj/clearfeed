@@ -24,7 +24,8 @@ data class WebPostItem(
     val author: String = "",
     val content: String = "",
     val hasNativeAdMarker: Boolean = false,
-    val nativeAdHint: String? = null
+    val nativeAdHint: String? = null,
+    val imageUrl: String = ""
 )
 
 @Serializable
@@ -253,6 +254,18 @@ object WebUrlPolicy {
             .replace(Regex("\\s{2,}"), " ")
             .trim()
     }
+
+    fun sanitizeImageUrl(url: String?): String? {
+        if (url.isNullOrBlank()) return null
+        val trimmed = url.trim()
+        if (trimmed.length > 1024) return null
+        val lower = trimmed.lowercase()
+        return if (lower.startsWith("https://") || lower.startsWith("http://")) {
+            trimmed
+        } else {
+            null
+        }
+    }
 }
 
 object WebBridgeProtocol {
@@ -268,7 +281,8 @@ object WebBridgeProtocol {
         return items.mapNotNull { item ->
             if (item.domId.isBlank()) return@mapNotNull null
             val content = item.content.trim()
-            if (content.isEmpty() && !item.hasNativeAdMarker) return@mapNotNull null
+            val cleanImageUrl = WebUrlPolicy.sanitizeImageUrl(item.imageUrl)
+            if (content.isEmpty() && !item.hasNativeAdMarker && cleanImageUrl == null) return@mapNotNull null
 
             val platform = runCatching { SocialPlatform.valueOf(item.platform.uppercase()) }
                 .getOrDefault(fallbackPlatform)
@@ -284,7 +298,10 @@ object WebBridgeProtocol {
                     else -> "X 用户"
                 }
             }
-            val hashBasis = item.postKey.trim().ifBlank { content }
+            val effectiveContent = content.ifBlank {
+                if (item.hasNativeAdMarker) "(官方推广内容)" else "(图片内容)"
+            }
+            val hashBasis = item.postKey.trim().ifBlank { cleanImageUrl ?: effectiveContent }
             val hash = computePostHash(platform, author, hashBasis)
 
             item.domId to ExtractedPost(
@@ -292,10 +309,12 @@ object WebBridgeProtocol {
                 platform = platform,
                 screenContext = screenContext,
                 author = author,
-                content = content.ifBlank { "(官方推广内容)" },
+                content = effectiveContent,
                 bounds = NodeBounds(0, 0, 0, 0),
                 hasNativeAdMarker = item.hasNativeAdMarker,
-                nativeAdHint = item.nativeAdHint
+                nativeAdHint = item.nativeAdHint,
+                isImageHeavyShortText = cleanImageUrl != null && content.length <= 45,
+                imageUrl = cleanImageUrl
             )
         }
     }

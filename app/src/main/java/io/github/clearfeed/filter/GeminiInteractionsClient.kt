@@ -102,10 +102,11 @@ class GeminiInteractionsClient(
 
         val isZh = settings.appLanguage.isChinese()
         val base64Image = Base64.getEncoder().encodeToString(jpegBytes)
+        val platformLabel = post.platform.localizedName(isZh)
         val promptText = if (isZh) {
-            "请结合截图中的文字与图文内容，判断该小红书笔记是否为软广/硬广/引流/疑似不实信息。id=\"${post.postIdHash}\", 文字预览=\"${post.content.take(180)}\""
+            "请结合图片中的文字与视觉内容，判断该 $platformLabel 帖子是否为软广/硬广/引流/疑似不实信息。id=\"${post.postIdHash}\", 文字预览=\"${post.content.take(180)}\""
         } else {
-            "Analyze the screenshot text and visuals to determine if this post is a hard ad, soft ad, affiliate bait, or suspected misinfo. id=\"${post.postIdHash}\", preview=\"${post.content.take(180)}\""
+            "Analyze the image text and visuals to determine if this $platformLabel post is a hard ad, soft ad, affiliate bait, or suspected misinfo. id=\"${post.postIdHash}\", preview=\"${post.content.take(180)}\""
         }
         val inputArray = buildJsonArray {
             addJsonObject {

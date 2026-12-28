@@ -6,6 +6,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -35,6 +37,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
@@ -65,6 +68,7 @@ private data class SamplePostSpec(
     val demoFallbackReason: String
 )
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SimulatorScreen(
     strings: ClearFeedStrings,
@@ -169,11 +173,15 @@ fun SimulatorScreen(
                     }
 
                     // Quick mode switch right inside simulator for instant visual comparison
-                    Row(
+                    FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Text(strings.simStyleCompare, style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            strings.simStyleCompare,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.align(Alignment.CenterVertically)
+                        )
                         AnchoredOverlayMode.entries.forEach { mode ->
                             FilterChip(
                                 selected = settings.anchoredOverlayMode == mode,
@@ -299,6 +307,8 @@ private fun SimulatorPostCard(
     onClickInspect: () -> Unit
 ) {
     val isFlagged = verdict != null && verdict.category.isFlagged && verdict.confidence >= confidenceThreshold
+    val isMisinfo = verdict?.category == FilterCategory.SUSPECTED_MISINFO
+    val isStealthAd = isFlagged && overlayMode == AnchoredOverlayMode.STEALTH && !isMisinfo
     val accent = verdict?.let { Color(it.category.accentColorHex) } ?: Color.Transparent
 
     Box(
@@ -308,7 +318,9 @@ private fun SimulatorPostCard(
     ) {
         Card(
             onClick = onClickInspect,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .alpha(if (isStealthAd) 0.16f else 1f),
             shape = RoundedCornerShape(14.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
@@ -358,8 +370,8 @@ private fun SimulatorPostCard(
             }
         }
 
-        // Anchored BADGE Preview
-        if (isFlagged && overlayMode == AnchoredOverlayMode.BADGE) {
+        // Anchored BADGE Preview (also shown for SUSPECTED_MISINFO in STEALTH mode)
+        if (isFlagged && (overlayMode == AnchoredOverlayMode.BADGE || (overlayMode == AnchoredOverlayMode.STEALTH && isMisinfo))) {
             val pct = (verdict.confidence * 100).roundToInt()
             Row(
                 modifier = Modifier

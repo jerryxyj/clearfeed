@@ -184,13 +184,24 @@ class OverlayController(
                 val clamped = post.bounds.clampVertical(safeTop, safeBottom)
                 if (clamped.height < dp(48) || clamped.width < dp(80)) continue
 
-                val overlayView = when (settings.anchoredOverlayMode) {
-                    AnchoredOverlayMode.BADGE -> buildAnchoredBadgeView(verdict)
-                    AnchoredOverlayMode.MASK -> buildAnchoredMaskView(verdict)
-                    AnchoredOverlayMode.OFF -> continue
+                val effectiveMode = when (settings.anchoredOverlayMode) {
+                    AnchoredOverlayMode.STEALTH -> {
+                        if (verdict.category == FilterCategory.SUSPECTED_MISINFO) {
+                            AnchoredOverlayMode.BADGE
+                        } else {
+                            AnchoredOverlayMode.MASK
+                        }
+                    }
+                    else -> settings.anchoredOverlayMode
                 }
 
-                val params = when (settings.anchoredOverlayMode) {
+                val overlayView = when (effectiveMode) {
+                    AnchoredOverlayMode.BADGE -> buildAnchoredBadgeView(verdict)
+                    AnchoredOverlayMode.MASK -> buildAnchoredMaskView(verdict)
+                    AnchoredOverlayMode.STEALTH, AnchoredOverlayMode.OFF -> continue
+                }
+
+                val params = when (effectiveMode) {
                     AnchoredOverlayMode.BADGE -> {
                         val badgeHeight = dp(26)
                         val estimatedWidth = dp(148).coerceAtMost(clamped.width - dp(12))
@@ -227,7 +238,7 @@ class OverlayController(
                         }
                     }
 
-                    AnchoredOverlayMode.OFF -> continue
+                    AnchoredOverlayMode.STEALTH, AnchoredOverlayMode.OFF -> continue
                 }
 
                 runCatching {

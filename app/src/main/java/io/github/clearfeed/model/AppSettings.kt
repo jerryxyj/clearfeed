@@ -27,20 +27,23 @@ enum class LlmProvider(val displayName: String) {
 }
 
 enum class AnchoredOverlayMode(val displayName: String, val description: String) {
-    OFF("关闭", "仅使用顶部灵动岛提醒"),
+    STEALTH("静默净化", "单列流广告直接隐身、小红书淡灰模糊无横幅；仅疑似谣言保留提示与核查"),
+    MASK("极简折叠", "用低对比浅灰条折叠命中帖子，手指可照常划过"),
     BADGE("右上角微角标", "在命中帖子右上角贴合半透明标签"),
-    MASK("整帖半透明遮罩", "用深色遮罩折叠命中帖子，手指可照常划过");
+    OFF("关闭", "仅使用顶部灵动岛提醒");
 
     fun localizedName(isZh: Boolean): String = when (this) {
-        OFF -> if (isZh) "关闭" else "Off"
+        STEALTH -> if (isZh) "静默净化" else "Stealth"
+        MASK -> if (isZh) "极简折叠" else "Minimal Mask"
         BADGE -> if (isZh) "右上角微角标" else "Corner Badge"
-        MASK -> if (isZh) "整帖半透明遮罩" else "Collapse Mask"
+        OFF -> if (isZh) "关闭" else "Off"
     }
 
     fun localizedDescription(isZh: Boolean): String = when (this) {
-        OFF -> if (isZh) "仅使用顶部灵动岛提醒" else "Only show top capsule notifications"
+        STEALTH -> if (isZh) "单列流广告直接隐身、小红书淡灰模糊无横幅；仅疑似谣言保留提示与核查" else "Hides ads on single-column feeds & ghost-blurs RedNote cards with no banners; keeps alerts for misinfo"
+        MASK -> if (isZh) "用低对比浅灰条折叠命中帖子，手指可照常划过" else "Collapses flagged posts into a muted minimal gray bar"
         BADGE -> if (isZh) "在命中帖子右上角贴合半透明标签" else "Show a compact badge over flagged posts"
-        MASK -> if (isZh) "用深色遮罩折叠命中帖子，手指可照常划过" else "Collapse/dim flagged posts with tap-through mask"
+        OFF -> if (isZh) "仅使用顶部灵动岛提醒" else "Only show top capsule notifications"
     }
 }
 
@@ -54,9 +57,10 @@ data class AppSettings(
     val enableZhihu: Boolean = true,
     val enableSimulatorOverlay: Boolean = true,
     val enableMultimodalScreenshot: Boolean = false,
+    val enableBrowserVision: Boolean = true,
     val enableTopCapsule: Boolean = true,
     val topCapsuleDurationMs: Long = 2800L,
-    val anchoredOverlayMode: AnchoredOverlayMode = AnchoredOverlayMode.BADGE,
+    val anchoredOverlayMode: AnchoredOverlayMode = AnchoredOverlayMode.STEALTH,
     val enableFactCheckButton: Boolean = true,
     val enableAutoSwipeAds: Boolean = false,
     val enableAuthorAutoBlock: Boolean = true,
