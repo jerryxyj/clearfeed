@@ -127,6 +127,8 @@ class ClearFeedBrowserState(
         private set
 
     private val defaultUa: String = WebSettings.getDefaultUserAgent(context)
+    @Volatile
+    private var currentUserAgent: String = WebUrlPolicy.sanitizeUserAgent(defaultUa, desktopMode)
     private var activePopupDialog: Dialog? = null
     private var activePopupWebView: WebView? = null
 
@@ -161,7 +163,7 @@ class ClearFeedBrowserState(
         onError = { msg ->
             lastError = msg
         },
-        userAgentProvider = { webView.settings.userAgentString }
+        userAgentProvider = { currentUserAgent }
     )
 
     @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
@@ -327,7 +329,9 @@ class ClearFeedBrowserState(
     }
 
     private fun applyViewportSettings(target: WebSettings, isDesktop: Boolean) {
-        target.userAgentString = WebUrlPolicy.sanitizeUserAgent(defaultUa, isDesktop)
+        val ua = WebUrlPolicy.sanitizeUserAgent(defaultUa, isDesktop)
+        currentUserAgent = ua
+        target.userAgentString = ua
         target.useWideViewPort = true
         if (isDesktop) {
             target.loadWithOverviewMode = true
