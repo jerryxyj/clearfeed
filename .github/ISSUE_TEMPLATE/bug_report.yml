@@ -1,0 +1,37 @@
+name: Bug Report / 问题反馈
+description: Report a bug or UI/DOM extraction issue / 反馈 Bug 或平台解析问题
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: ClearFeed Version / 版本号
+      placeholder: v0.4.0
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Affected Platform / 涉及平台
+      options:
+        - X (Twitter)
+        - Xiaohongshu / RedNote
+        - Reddit
+        - Threads
+        - Bluesky
+        - Zhihu (知乎)
+        - App UI / Settings / Updater
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened? / 问题描述
+      description: Describe the issue and steps to reproduce. Please redact any API keys.
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device & Android Version / 机型与系统版本
+      placeholder: Pixel 9 · Android 15

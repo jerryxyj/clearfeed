@@ -31,19 +31,20 @@ jobs:
             yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           fi
 
-      - name: Run unit tests, build debug APK, and run lint
+      - name: Run unit tests, build debug/release APKs, and run lint
         run: |
           chmod +x gradlew
-          ./gradlew testDebugUnitTest assembleDebug lintDebug
+          ./gradlew testDebugUnitTest assembleDebug assembleRelease lintDebug
 
-      - name: Package debug APK artifact
+      - name: Package APK artifacts
         run: |
           mkdir -p dist
+          cp app/build/outputs/apk/release/app-release.apk dist/ClearFeed.apk
           cp app/build/outputs/apk/debug/app-debug.apk dist/ClearFeed-debug.apk
 
-      - name: Upload debug APK artifact
+      - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: ClearFeed-debug-apk
-          path: dist/ClearFeed-debug.apk
+          name: ClearFeed-apks
+          path: dist/*.apk
           retention-days: 14

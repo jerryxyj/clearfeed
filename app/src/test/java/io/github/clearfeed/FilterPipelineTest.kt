@@ -87,6 +87,17 @@ class FilterPipelineTest {
             authorHits.remove(key)
         }
 
+        override fun importBlockedAuthors(authors: List<Pair<SocialPlatform, String>>): Int {
+            var count = 0
+            for ((platform, author) in authors) {
+                val key = AuthorNormalization.normalizeKey(platform, author) ?: continue
+                val existing = authorHits[key]?.first ?: 0
+                authorHits[key] = maxOf(existing, 3) to true
+                count++
+            }
+            return count
+        }
+
         override fun getBlockedAuthors(limit: Int): List<BlockedAuthor> {
             return authorHits.entries.take(limit).map { (key, state) ->
                 val parts = key.split("|")

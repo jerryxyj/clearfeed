@@ -1,5 +1,7 @@
 package io.github.clearfeed.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -14,11 +16,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
@@ -33,21 +37,29 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import io.github.clearfeed.BuildConfig
 import io.github.clearfeed.filter.GeminiInteractionsClient
 import io.github.clearfeed.filter.OpenAiCompatibleClient
 import io.github.clearfeed.model.AnchoredOverlayMode
 import io.github.clearfeed.model.AppLanguage
 import io.github.clearfeed.model.AppSettings
+import io.github.clearfeed.model.BlockedAuthor
 import io.github.clearfeed.model.ExtractedPost
 import io.github.clearfeed.model.LlmProvider
 import io.github.clearfeed.model.NodeBounds
+import io.github.clearfeed.model.RulePackCodec
 import io.github.clearfeed.model.ScreenContext
 import io.github.clearfeed.model.SocialPlatform
 import io.github.clearfeed.ui.i18n.ClearFeedStrings
+import io.github.clearfeed.update.GitHubUpdateChecker
+import io.github.clearfeed.update.ReleaseInfo
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -56,13 +68,30 @@ import kotlin.math.roundToInt
 fun SettingsScreen(
     strings: ClearFeedStrings,
     settings: AppSettings,
-    onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit
+    blockedAuthors: List<BlockedAuthor> = emptyList(),
+    onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
+    onImportBlockedAuthors: (List<Pair<SocialPlatform, String>>) -> Int = { 0 }
 ) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     var showApiKey by remember { mutableStateOf(false) }
     var testStatus by remember { mutableStateOf<String?>(null) }
     var testSucceeded by remember { mutableStateOf(false) }
     var testing by remember { mutableStateOf(false) }
+
+    var rulePackStatus by remember { mutableStateOf<String?>(null) }
+    var rulePackError by remember { mutableStateOf(false) }
+    var showImportDialog by remember { mutableStateOf(false) }
+    var importJsonInput by remember { mutableStateOf("") }
+    var importReplaceMode by remember { mutableStateOf(false) }
+
+    var checkingUpdate by remember { mutableStateOf(false) }
+    var updateStatus by remember { mutableStateOf<String?>(null) }
+    var updateFailed by remember { mutableStateOf(false) }
+    var latestRelease by remember { mutableStateOf<ReleaseInfo?>(null) }
+    val updateChecker = remember { GitHubUpdateChecker() }
+    val presets = remember(strings.isZh) { RulePackCodec.builtInPresets(strings.isZh) }
 
     Column(
         modifier = Modifier
@@ -452,7 +481,273 @@ fun SettingsScreen(
             }
         }
 
+        // Shareable Rule Packs Card
+        Card(shape = RoundedCornerShape(16.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = strings.rulePacksTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = strings.rulePacksDesc,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = strings.presetsLabel,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    presets.forEach { preset ->
+                        FilterChip(
+                            selected = false,
+                            onClick = {
+                                onUpdateSettings { current ->
+                                    RulePackCodec.mergeIntoSettings(current, preset, replace = false)
+                                }
+                                rulePackError = false
+                                rulePackStatus = strings.presetAppliedMsg(preset.name, preset.keywords.size)
+                            },
+                            label = { Text(preset.name) }
+                        )
+                    }
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            val json = RulePackCodec.exportToJson(
+                                name = "ClearFeed Rules",
+                                settings = settings,
+                                blockedAuthors = blockedAuthors
+                            )
+                            clipboard.setText(AnnotatedString(json))
+                            rulePackError = false
+                            rulePackStatus = strings.rulesCopiedMsg
+                        }
+                    ) {
+                        Text(strings.copyRulesBtn)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val json = RulePackCodec.exportToJson(
+                                name = "ClearFeed Rules",
+                                settings = settings,
+                                blockedAuthors = blockedAuthors
+                            )
+                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, "ClearFeed Rule Pack")
+                                putExtra(Intent.EXTRA_TEXT, json)
+                            }
+                            runCatching {
+                                context.startActivity(Intent.createChooser(sendIntent, strings.shareRulesBtn))
+                            }
+                        }
+                    ) {
+                        Text(strings.shareRulesBtn)
+                    }
+                    Button(
+                        onClick = {
+                            importReplaceMode = false
+                            showImportDialog = true
+                        }
+                    ) {
+                        Text(strings.importRulesBtn)
+                    }
+                }
+                rulePackStatus?.let { msg ->
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (rulePackError) Color(0xFFEF4444) else Color(0xFF10B981)
+                    )
+                }
+            }
+        }
+
+        // About & GitHub Update Checker Card
+        Card(shape = RoundedCornerShape(16.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = strings.aboutUpdatesTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = strings.currentVersionLabel(BuildConfig.VERSION_NAME),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Button(
+                        enabled = !checkingUpdate,
+                        onClick = {
+                            checkingUpdate = true
+                            updateStatus = null
+                            latestRelease = null
+                            scope.launch {
+                                val result = updateChecker.checkForUpdate(BuildConfig.VERSION_NAME)
+                                checkingUpdate = false
+                                result.onSuccess { info ->
+                                    updateFailed = false
+                                    latestRelease = info
+                                    updateStatus = if (info != null) {
+                                        strings.updateAvailable(info.tagName)
+                                    } else {
+                                        strings.updateUpToDate(BuildConfig.VERSION_NAME)
+                                    }
+                                }.onFailure { err ->
+                                    updateFailed = true
+                                    updateStatus = strings.updateCheckFailed(err.message ?: "Network error")
+                                }
+                            }
+                        }
+                    ) {
+                        Text(if (checkingUpdate) strings.checkingUpdateBtn else strings.checkUpdateBtn)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse(GitHubUpdateChecker.REPO_URL))
+                                )
+                            }
+                        }
+                    ) {
+                        Text(strings.openGithubBtn)
+                    }
+                    latestRelease?.let { info ->
+                        OutlinedButton(
+                            onClick = {
+                                val targetUrl = info.apkDownloadUrl ?: info.releaseUrl
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)))
+                                }
+                            }
+                        ) {
+                            Text(strings.downloadUpdateBtn)
+                        }
+                    }
+                }
+                updateStatus?.let { msg ->
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = when {
+                            updateFailed -> Color(0xFFEF4444)
+                            latestRelease != null -> MaterialTheme.colorScheme.primary
+                            else -> Color(0xFF10B981)
+                        }
+                    )
+                }
+            }
+        }
+
         Spacer(modifier = Modifier.height(8.dp))
+    }
+
+    if (showImportDialog) {
+        AlertDialog(
+            onDismissRequest = { showImportDialog = false },
+            title = { Text(strings.importDialogTitle) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = strings.importDialogHint,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = {
+                                clipboard.getText()?.text?.let { text ->
+                                    importJsonInput = text
+                                }
+                            }
+                        ) {
+                            Text(strings.pasteClipboardBtn)
+                        }
+                    }
+                    OutlinedTextField(
+                        value = importJsonInput,
+                        onValueChange = { importJsonInput = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        minLines = 5,
+                        maxLines = 9
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = !importReplaceMode,
+                            onClick = { importReplaceMode = false },
+                            label = { Text(strings.importModeMerge) }
+                        )
+                        FilterChip(
+                            selected = importReplaceMode,
+                            onClick = { importReplaceMode = true },
+                            label = { Text(strings.importModeReplace) }
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        RulePackCodec.parseFromJson(importJsonInput)
+                            .onSuccess { pack ->
+                                onUpdateSettings { current ->
+                                    RulePackCodec.mergeIntoSettings(current, pack, replace = importReplaceMode)
+                                }
+                                val authorCount = onImportBlockedAuthors(RulePackCodec.extractValidAuthors(pack))
+                                rulePackError = false
+                                rulePackStatus = strings.importSuccessMsg(
+                                    pack.name,
+                                    pack.keywords.size,
+                                    authorCount
+                                )
+                                importJsonInput = ""
+                                showImportDialog = false
+                            }
+                            .onFailure { err ->
+                                rulePackError = true
+                                rulePackStatus = strings.importFailedMsg(err.message ?: "Invalid JSON")
+                                showImportDialog = false
+                            }
+                    }
+                ) {
+                    Text(strings.importConfirmBtn)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showImportDialog = false }) {
+                    Text(strings.cancelBtn)
+                }
+            }
+        )
     }
 }
 
