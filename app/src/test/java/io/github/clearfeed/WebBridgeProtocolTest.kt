@@ -369,6 +369,11 @@ class WebBridgeProtocolTest {
         assertTrue(script.contains("data-cf-post-key"))
         assertTrue(script.contains(".cf-xhs-ghost-tap-shield"))
         assertTrue(script.contains(".cf-xhs-ghost-label"))
+        assertTrue(script.contains(".cf-xhs-ghost-reason"))
+        assertTrue(script.contains(".cf-xhs-ghost-hint"))
+        assertTrue(script.contains("verdictsByKey"))
+        assertTrue(script.contains("applyCachedVerdictsFast"))
+        assertTrue(script.contains("requestAnimationFrame"))
         assertTrue(script.contains("extractPrimaryImageUrl"))
         assertTrue(script.contains("SUSPECTED_MISINFO"))
 
