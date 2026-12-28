@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">净流 AI</string>
+    <string name="accessibility_service_label">净流 AI 信息流净化</string>
+    <string name="accessibility_service_description">仅在 X 与小红书（及内置模拟场）读取当前屏幕可见帖文文字以识别广告、软广与疑似不实信息，并通过不挡手的穿透式悬浮标签提醒。不收集账号信息、不修改官方客户端。</string>
+</resources>

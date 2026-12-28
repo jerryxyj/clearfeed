@@ -28,8 +28,10 @@ import androidx.compose.ui.platform.LocalContext
 import io.github.clearfeed.data.SettingsRepository
 import io.github.clearfeed.data.VerdictCacheDatabase
 import io.github.clearfeed.filter.FilterPipeline
+import io.github.clearfeed.model.BlockedAuthor
 import io.github.clearfeed.model.FilterVerdict
 import io.github.clearfeed.service.SocialFilterAccessibilityService
+import io.github.clearfeed.ui.i18n.stringsFor
 import io.github.clearfeed.ui.screens.BrowserScreen
 import io.github.clearfeed.ui.screens.DashboardScreen
 import io.github.clearfeed.ui.screens.HistoryScreen
@@ -38,12 +40,12 @@ import io.github.clearfeed.ui.screens.SimulatorScreen
 import io.github.clearfeed.ui.screens.rememberClearFeedBrowserState
 import io.github.clearfeed.web.WebUrlPolicy
 
-private enum class ClearFeedTab(val label: String, val icon: ImageVector) {
-    DASHBOARD("首页", Icons.Default.Home),
-    BROWSER("浏览", Icons.Default.Search),
-    SETTINGS("设置", Icons.Default.Settings),
-    SIMULATOR("模拟", Icons.Default.PlayArrow),
-    HISTORY("记录", Icons.AutoMirrored.Filled.List)
+private enum class ClearFeedTab(val icon: ImageVector) {
+    DASHBOARD(Icons.Default.Home),
+    BROWSER(Icons.Default.Search),
+    SETTINGS(Icons.Default.Settings),
+    SIMULATOR(Icons.Default.PlayArrow),
+    HISTORY(Icons.AutoMirrored.Filled.List)
 }
 
 @Composable
@@ -54,8 +56,11 @@ fun ClearFeedMainScreen(
     val context = LocalContext.current
     var selectedTab by rememberSaveable { mutableStateOf(ClearFeedTab.DASHBOARD) }
     val settings by settingsRepository.settings.collectAsState()
+    val strings = stringsFor(settings.appLanguage)
     val stats by verdictDb.statsFlow.collectAsState()
+    val usageStats by verdictDb.usageStatsFlow.collectAsState()
     val historyVersion by verdictDb.historyVersion.collectAsState()
+    val blockedAuthorsVersion by verdictDb.blockedAuthorsVersion.collectAsState()
     val isServiceRunning by SocialFilterAccessibilityService.isServiceRunning.collectAsState()
     val filterPipeline = remember(verdictDb) { FilterPipeline(verdictDb) }
     val browserState = rememberClearFeedBrowserState(
@@ -71,15 +76,29 @@ fun ClearFeedMainScreen(
         flaggedItems = verdictDb.getRecentFlagged(limit = 100)
     }
 
+    var blockedAuthors by remember { mutableStateOf<List<BlockedAuthor>>(emptyList()) }
+    LaunchedEffect(blockedAuthorsVersion) {
+        blockedAuthors = verdictDb.getBlockedAuthors(limit = 100)
+    }
+
+    fun tabLabel(tab: ClearFeedTab): String = when (tab) {
+        ClearFeedTab.DASHBOARD -> strings.tabHome
+        ClearFeedTab.BROWSER -> strings.tabBrowser
+        ClearFeedTab.SETTINGS -> strings.tabSettings
+        ClearFeedTab.SIMULATOR -> strings.tabSimulator
+        ClearFeedTab.HISTORY -> strings.tabHistory
+    }
+
     Scaffold(
         bottomBar = {
             NavigationBar {
                 ClearFeedTab.entries.forEach { tab ->
+                    val label = tabLabel(tab)
                     NavigationBarItem(
                         selected = selectedTab == tab,
                         onClick = { selectedTab = tab },
-                        icon = { Icon(tab.icon, contentDescription = tab.label) },
-                        label = { Text(tab.label) }
+                        icon = { Icon(tab.icon, contentDescription = label) },
+                        label = { Text(label) }
                     )
                 }
             }
@@ -92,10 +111,14 @@ fun ClearFeedMainScreen(
         ) {
             when (selectedTab) {
                 ClearFeedTab.DASHBOARD -> DashboardScreen(
+                    strings = strings,
                     isServiceRunning = isServiceRunning,
                     settings = settings,
                     stats = stats,
+                    usageStats = usageStats,
+                    blockedAuthorsCount = blockedAuthors.count { it.isBlocked },
                     onUpdateSettings = settingsRepository::update,
+                    onResetUsageStats = { verdictDb.resetUsageStats() },
                     onNavigateToSettings = { selectedTab = ClearFeedTab.SETTINGS },
                     onNavigateToSimulator = { selectedTab = ClearFeedTab.SIMULATOR },
                     onOpenBrowser = { url ->
@@ -107,25 +130,31 @@ fun ClearFeedMainScreen(
                 )
 
                 ClearFeedTab.BROWSER -> BrowserScreen(
+                    strings = strings,
                     browserState = browserState,
                     settings = settings,
                     onUpdateSettings = settingsRepository::update
                 )
 
                 ClearFeedTab.SETTINGS -> SettingsScreen(
+                    strings = strings,
                     settings = settings,
                     onUpdateSettings = settingsRepository::update
                 )
 
                 ClearFeedTab.SIMULATOR -> SimulatorScreen(
+                    strings = strings,
                     settings = settings,
                     filterPipeline = filterPipeline,
                     onUpdateSettings = settingsRepository::update
                 )
 
                 ClearFeedTab.HISTORY -> HistoryScreen(
+                    strings = strings,
                     flaggedItems = flaggedItems,
+                    blockedAuthors = blockedAuthors,
                     onWhitelist = { hash -> verdictDb.markWhitelisted(hash) },
+                    onUnblockAuthor = { author -> verdictDb.unblockAuthor(author.platform, author.author) },
                     onClearAll = { verdictDb.clearAll() }
                 )
             }

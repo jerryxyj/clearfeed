@@ -4,8 +4,10 @@ import io.github.clearfeed.data.VerdictStore
 import io.github.clearfeed.model.AppSettings
 import io.github.clearfeed.model.ExtractedPost
 import io.github.clearfeed.model.FactCheckResult
+import io.github.clearfeed.model.FilterCategory
 import io.github.clearfeed.model.FilterVerdict
 import io.github.clearfeed.model.LlmProvider
+import io.github.clearfeed.model.VerdictSource
 
 data class PipelineResult(
     val verdicts: Map<String, FilterVerdict>,
@@ -23,6 +25,7 @@ class FilterPipeline(
         posts: List<ExtractedPost>,
         settings: AppSettings
     ): Pair<Map<String, FilterVerdict>, List<ExtractedPost>> {
+        val isZh = settings.appLanguage.isChinese()
         val resolved = LinkedHashMap<String, FilterVerdict>()
         val pendingForLlm = ArrayList<ExtractedPost>()
         val newLocalVerdicts = ArrayList<FilterVerdict>()
@@ -34,10 +37,34 @@ class FilterPipeline(
                 continue
             }
 
+            if (settings.enableAuthorAutoBlock && verdictStore.isAuthorBlocked(post.platform, post.author)) {
+                val blockedVerdict = FilterVerdict(
+                    postIdHash = post.postIdHash,
+                    category = FilterCategory.SOFT_AD,
+                    confidence = 0.96f,
+                    reason = if (isZh) "已拉黑营销博主" else "Blocked promo author",
+                    source = VerdictSource.AUTHOR_BLOCKLIST,
+                    platform = post.platform,
+                    previewText = post.content.take(200),
+                    author = post.author
+                )
+                resolved[post.postIdHash] = blockedVerdict
+                newLocalVerdicts.add(blockedVerdict)
+                continue
+            }
+
             val localVerdict = localRuleFilter.evaluate(post, settings)
             if (localVerdict != null) {
                 resolved[post.postIdHash] = localVerdict
                 newLocalVerdicts.add(localVerdict)
+                if (localVerdict.category.isAdOrBait) {
+                    verdictStore.recordAuthorAdHit(
+                        platform = localVerdict.platform,
+                        author = localVerdict.author,
+                        threshold = settings.authorAutoBlockThreshold,
+                        enableAutoBlock = settings.enableAuthorAutoBlock
+                    )
+                }
                 continue
             }
 
@@ -68,14 +95,28 @@ class FilterPipeline(
 
         for (chunk in pendingForLlm.chunked(BATCH_SIZE)) {
             llmCount += chunk.size
-            val result = client.classifyBatch(chunk, settings)
+            val result = client.classifyBatch(
+                posts = chunk,
+                settings = settings,
+                onUsage = { usage -> verdictStore.recordTokenUsage(usage) }
+            )
             result.onSuccess { verdicts ->
                 if (verdicts.isNotEmpty()) {
                     verdictStore.putAll(verdicts)
-                    verdicts.forEach { combined[it.postIdHash] = it }
+                    verdicts.forEach { verdict ->
+                        combined[verdict.postIdHash] = verdict
+                        if (verdict.category.isAdOrBait && verdict.confidence >= settings.confidenceThreshold) {
+                            verdictStore.recordAuthorAdHit(
+                                platform = verdict.platform,
+                                author = verdict.author,
+                                threshold = settings.authorAutoBlockThreshold,
+                                enableAutoBlock = settings.enableAuthorAutoBlock
+                            )
+                        }
+                    }
                 }
             }.onFailure { err ->
-                lastError = err.message ?: "LLM 调用失败"
+                lastError = err.message ?: "LLM request failed"
             }
         }
 
@@ -92,11 +133,24 @@ class FilterPipeline(
         settings: AppSettings
     ): Result<FilterVerdict> {
         if (!settings.hasActiveApiKey()) {
-            return Result.failure(IllegalStateException("未配置 API Key"))
+            return Result.failure(IllegalStateException("Missing API Key"))
         }
-        val result = activeClient(settings).classifyPostWithImage(post, jpegBytes, settings)
+        val result = activeClient(settings).classifyPostWithImage(
+            post = post,
+            jpegBytes = jpegBytes,
+            settings = settings,
+            onUsage = { usage -> verdictStore.recordTokenUsage(usage) }
+        )
         result.onSuccess { verdict ->
             verdictStore.putAll(listOf(verdict))
+            if (verdict.category.isAdOrBait && verdict.confidence >= settings.confidenceThreshold) {
+                verdictStore.recordAuthorAdHit(
+                    platform = verdict.platform,
+                    author = verdict.author,
+                    threshold = settings.authorAutoBlockThreshold,
+                    enableAutoBlock = settings.enableAuthorAutoBlock
+                )
+            }
         }
         return result
     }
@@ -106,9 +160,13 @@ class FilterPipeline(
         settings: AppSettings
     ): Result<FactCheckResult> {
         if (!settings.hasActiveApiKey()) {
-            return Result.failure(IllegalStateException("未配置 API Key，无法执行联网核查"))
+            return Result.failure(IllegalStateException("Missing API Key for live fact-checking"))
         }
-        return activeClient(settings).factCheckPost(post, settings)
+        return activeClient(settings).factCheckPost(
+            post = post,
+            settings = settings,
+            onUsage = { usage -> verdictStore.recordTokenUsage(usage) }
+        )
     }
 
     fun activeClient(settings: AppSettings): LlmFilterClient {

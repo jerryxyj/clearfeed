@@ -2,15 +2,23 @@ package io.github.clearfeed.web
 
 object WebFeedInjector {
 
-    fun buildConfigUpdateScript(displayMode: String, enableFiltering: Boolean): String {
+    fun buildConfigUpdateScript(
+        displayMode: String,
+        enableFiltering: Boolean,
+        isZh: Boolean = true
+    ): String {
         val safeMode = when (displayMode.uppercase()) {
             "MASK", "BADGE", "OFF" -> displayMode.uppercase()
             else -> "MASK"
         }
-        return "if (window.__clearFeedSetConfig) { window.__clearFeedSetConfig('$safeMode', $enableFiltering); }"
+        return "if (window.__clearFeedSetConfig) { window.__clearFeedSetConfig('$safeMode', $enableFiltering, $isZh); }"
     }
 
-    fun buildBootstrapScript(displayMode: String, enableFiltering: Boolean): String {
+    fun buildBootstrapScript(
+        displayMode: String,
+        enableFiltering: Boolean,
+        isZh: Boolean = true
+    ): String {
         val safeMode = when (displayMode.uppercase()) {
             "MASK", "BADGE", "OFF" -> displayMode.uppercase()
             else -> "MASK"
@@ -19,7 +27,7 @@ object WebFeedInjector {
 (function() {
   if (window.__clearFeedInstalled) {
     if (window.__clearFeedSetConfig) {
-      window.__clearFeedSetConfig('$safeMode', $enableFiltering);
+      window.__clearFeedSetConfig('$safeMode', $enableFiltering, $isZh);
     }
     if (window.__clearFeedScanNow) {
       window.__clearFeedScanNow();
@@ -31,6 +39,7 @@ object WebFeedInjector {
   var state = {
     mode: '$safeMode',
     enabled: $enableFiltering,
+    isZh: $isZh,
     nextId: 1,
     postsById: {},
     verdictsById: {},
@@ -356,7 +365,8 @@ object WebFeedInjector {
     info.appendChild(dot);
 
     var textSpan = document.createElement('span');
-    var prefix = isCollapsed ? ('已折叠' + verdict.categoryLabel) : (verdict.badgeEmoji + ' ' + verdict.shortLabel);
+    var collapsedPrefix = state.isZh ? '已折叠' : 'Collapsed ';
+    var prefix = isCollapsed ? (collapsedPrefix + verdict.categoryLabel) : (verdict.badgeEmoji + ' ' + verdict.shortLabel);
     textSpan.textContent = prefix + ' ' + pct + '% · ' + (verdict.reason || '');
     info.appendChild(textSpan);
     bar.appendChild(info);
@@ -368,7 +378,7 @@ object WebFeedInjector {
       var fcBtn = document.createElement('button');
       fcBtn.className = 'cf-btn cf-btn-primary';
       fcBtn.type = 'button';
-      fcBtn.textContent = '🔍 核查';
+      fcBtn.textContent = state.isZh ? '🔍 核查' : '🔍 Verify';
       fcBtn.addEventListener('click', function(ev) {
         ev.stopPropagation();
         ev.preventDefault();
@@ -384,7 +394,9 @@ object WebFeedInjector {
       var toggleBtn = document.createElement('button');
       toggleBtn.className = 'cf-btn';
       toggleBtn.type = 'button';
-      toggleBtn.textContent = isCollapsed ? '展开' : '折叠';
+      toggleBtn.textContent = isCollapsed
+        ? (state.isZh ? '展开' : 'Expand')
+        : (state.isZh ? '折叠' : 'Collapse');
       toggleBtn.addEventListener('click', function(ev) {
         ev.stopPropagation();
         ev.preventDefault();
@@ -397,7 +409,7 @@ object WebFeedInjector {
     var whitelistBtn = document.createElement('button');
     whitelistBtn.className = 'cf-btn';
     whitelistBtn.type = 'button';
-    whitelistBtn.textContent = '不是广告';
+    whitelistBtn.textContent = state.isZh ? '不是广告' : 'Not an Ad';
     whitelistBtn.addEventListener('click', function(ev) {
       ev.stopPropagation();
       ev.preventDefault();
@@ -421,7 +433,8 @@ object WebFeedInjector {
       var title = document.createElement('div');
       title.style.fontWeight = '600';
       title.style.color = fc.accentColor;
-      title.textContent = fc.badgeEmoji + ' AI 事实核查：' + fc.statusLabel;
+      var fcPrefix = state.isZh ? ' AI 事实核查：' : ' AI Fact-Check: ';
+      title.textContent = fc.badgeEmoji + fcPrefix + fc.statusLabel;
       box.appendChild(title);
 
       var summary = document.createElement('div');
@@ -432,7 +445,8 @@ object WebFeedInjector {
       if (fc.sources && fc.sources.length > 0) {
         var src = document.createElement('div');
         src.className = 'cf-fc-sources';
-        src.textContent = '参考信源：' + fc.sources.join(' · ');
+        var srcPrefix = state.isZh ? '参考信源：' : 'Sources: ';
+        src.textContent = srcPrefix + fc.sources.join(' · ');
         box.appendChild(src);
       }
 
@@ -460,9 +474,12 @@ object WebFeedInjector {
     renderElement(payload.domId);
   };
 
-  window.__clearFeedSetConfig = function(mode, enabled) {
+  window.__clearFeedSetConfig = function(mode, enabled, isZh) {
     state.mode = mode;
     state.enabled = !!enabled;
+    if (typeof isZh === 'boolean') {
+      state.isZh = isZh;
+    }
     var ids = Object.keys(state.verdictsById);
     for (var i = 0; i < ids.length; i++) {
       renderElement(ids[i]);

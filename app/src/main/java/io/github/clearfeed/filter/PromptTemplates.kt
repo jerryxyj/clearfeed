@@ -11,7 +11,9 @@ object PromptTemplates {
     private val json = Json { encodeDefaults = false }
 
     fun buildScreeningSystemInstruction(settings: AppSettings): String {
-        val base = """
+        val isZh = settings.appLanguage.isChinese()
+        val base = if (isZh) {
+            """
             你是社交媒体内容净化引擎（ClearFeed）。你的任务是快速识别 X (Twitter) 与小红书帖子中的广告、软广种草、引流带货、以及疑似不实信息/煽动谣言。
 
             分类枚举（只能选一个）：
@@ -31,17 +33,37 @@ object PromptTemplates {
             1. confidence 为 0.0~1.0 之间的置信度。
             2. reason 必须极简，不超过 14 个汉字，直击核心原因（例如："暗广拉踩种草模板"、"无信源震惊体传闻"、"币圈返佣引流"）。
             3. 必须返回与输入 id 一一对应的结果数组。
-        """.trimIndent()
+            """.trimIndent()
+        } else {
+            """
+            You are ClearFeed, a fast social media noise filter. Classify X (Twitter) and Xiaohongshu / RedNote posts into ads, disguised soft-ads, affiliate/engagement bait, or suspected misinformation.
+
+            Categories (choose one):
+            - NORMAL: Genuine personal sharing, travel logs, study notes, recipes, pets, news discussion, tech insights, entertainment
+            - HARD_AD: Explicit sponsored ads, direct product/course promotions
+            - SOFT_AD: Disguised KOC/influencer product seeding, paid comparison reviews, covert brand promotion
+            - AFFILIATE_BAIT: Referral/rebate links, DM/comment-to-claim funnels, crypto signals, lead-gen spam
+            - SUSPECTED_MISINFO: Unsourced sensational rumors, pseudoscience/health misinformation, fear-mongering claims
+
+            For context == WATERFALL_GRID (short title + author cards on RedNote/Xiaohongshu), flag likely commercial/soft-ad titles (e.g. "emptied 5 bottles", "dupe beats luxury", "don't waste money", sponsored store reviews, side-hustle/course funnels, cosmetic clinic or agency promos) while keeping genuine personal posts NORMAL.
+
+            Rules:
+            1. confidence must be between 0.0 and 1.0.
+            2. reason MUST be ultra-concise English (max 6 words, e.g. "Disguised product seeding", "Unsourced panic claim").
+            3. Return one result per input id.
+            """.trimIndent()
+        }
 
         val extra = settings.customPromptInstructions.trim()
         return if (extra.isNotEmpty()) {
-            "$base\n\n用户额外偏好（优先遵循）：\n$extra"
+            val header = if (isZh) "用户额外偏好（优先遵循）：" else "User preferences (prioritize):"
+            "$base\n\n$header\n$extra"
         } else {
             base
         }
     }
 
-    fun buildBatchInputJson(posts: List<ExtractedPost>): String {
+    fun buildBatchInputJson(posts: List<ExtractedPost>, isZh: Boolean = true): String {
         val items = posts.map { post ->
             buildJsonObject {
                 put("id", post.postIdHash)
@@ -51,11 +73,17 @@ object PromptTemplates {
                 put("text", post.content.take(500))
             }
         }
-        return "请审核以下帖子列表并严格按 JSON Schema 返回 results：\n${json.encodeToString(items)}"
+        val prefix = if (isZh) {
+            "请审核以下帖子列表并严格按 JSON Schema 返回 results："
+        } else {
+            "Classify the following posts and return results strictly matching the JSON schema:"
+        }
+        return "$prefix\n${json.encodeToString(items)}"
     }
 
-    fun buildFactCheckSystemInstruction(): String {
-        return """
+    fun buildFactCheckSystemInstruction(isZh: Boolean = true): String {
+        return if (isZh) {
+            """
             你是严谨的事实核查助手。请结合联网搜索（若可用）核查帖子中的核心事实断言。
             verdict 枚举：
             - VERIFIED_TRUE: 核心事实有可靠权威信源支持
@@ -63,15 +91,35 @@ object PromptTemplates {
             - FALSE_RUMOR: 已被证伪或与权威事实明显相悖
             - UNVERIFIABLE: 缺乏足够公开信息验证
             请用简明中文在 summary 中说明核查结论（不超过 120 字），并在 sources 中列出参考域名或信源名称（最多 4 个）。
-        """.trimIndent()
+            """.trimIndent()
+        } else {
+            """
+            You are a rigorous fact-checking assistant. Use web search (when available) to verify the core factual claims in the post.
+            verdict enum:
+            - VERIFIED_TRUE: Core claims supported by reliable authoritative sources
+            - MISLEADING: Out of context, exaggerated, outdated, or deceptive marketing
+            - FALSE_RUMOR: Debunked or contradicted by reliable evidence
+            - UNVERIFIABLE: Insufficient public evidence to verify
+            Write a concise English summary (max 60 words) and include up to 4 source domains or names in sources.
+            """.trimIndent()
+        }
     }
 
-    fun buildFactCheckInput(post: ExtractedPost): String {
-        return """
+    fun buildFactCheckInput(post: ExtractedPost, isZh: Boolean = true): String {
+        return if (isZh) {
+            """
             平台：${post.platform.displayName}
             作者：${post.author}
             正文：
             ${post.content.take(800)}
-        """.trimIndent()
+            """.trimIndent()
+        } else {
+            """
+            Platform: ${post.platform.localizedName(false)}
+            Author: ${post.author}
+            Content:
+            ${post.content.take(800)}
+            """.trimIndent()
+        }
     }
 }

@@ -76,6 +76,7 @@ import io.github.clearfeed.model.AnchoredOverlayMode
 import io.github.clearfeed.model.AppSettings
 import io.github.clearfeed.model.FilterVerdict
 import io.github.clearfeed.model.SocialPlatform
+import io.github.clearfeed.ui.i18n.ClearFeedStrings
 import io.github.clearfeed.web.WebFeedInjector
 import io.github.clearfeed.web.WebFilterBridge
 import io.github.clearfeed.web.WebUrlPolicy
@@ -370,17 +371,22 @@ class ClearFeedBrowserState(
         return false
     }
 
-    fun syncOverlayMode(mode: AnchoredOverlayMode) {
+    fun syncOverlayMode(mode: AnchoredOverlayMode, isZh: Boolean) {
         val enabled = mode != AnchoredOverlayMode.OFF
-        val script = WebFeedInjector.buildConfigUpdateScript(mode.name, enabled)
+        val script = WebFeedInjector.buildConfigUpdateScript(mode.name, enabled, isZh)
         webView.evaluateJavascript(script, null)
     }
 
     fun injectFilterScript(view: WebView? = webView) {
         if (WebUrlPolicy.isAuthPage(currentUrl)) return
-        val mode = settingsRepository.getCurrent().anchoredOverlayMode
+        val currentSettings = settingsRepository.getCurrent()
+        val mode = currentSettings.anchoredOverlayMode
         val enabled = mode != AnchoredOverlayMode.OFF
-        val script = WebFeedInjector.buildBootstrapScript(mode.name, enabled)
+        val script = WebFeedInjector.buildBootstrapScript(
+            displayMode = mode.name,
+            enableFiltering = enabled,
+            isZh = currentSettings.appLanguage.isChinese()
+        )
         view?.evaluateJavascript(script, null)
     }
 
@@ -421,6 +427,7 @@ fun rememberClearFeedBrowserState(
 
 @Composable
 fun BrowserScreen(
+    strings: ClearFeedStrings,
     browserState: ClearFeedBrowserState,
     settings: AppSettings,
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit
@@ -433,9 +440,9 @@ fun BrowserScreen(
 
     val loginHintText = when {
         activePlatform == SocialPlatform.X && WebUrlPolicy.isAuthPage(browserState.currentUrl) ->
-            "💡 X 登录请使用账号/邮箱 + 密码（Google 快捷登录受 WebView 安全策略限制）"
+            strings.loginHintX
         activePlatform == SocialPlatform.XIAOHONGSHU ->
-            "💡 小红书已自动切为 PC 网页版，支持双指缩放并用「手机号 + 验证码」直接登录"
+            strings.loginHintXhs
         else -> null
     }
     val loginHintKey = if (loginHintText != null) "${activePlatform.name}_${loginHintText.hashCode()}" else null
@@ -444,8 +451,8 @@ fun BrowserScreen(
         browserState.goBack()
     }
 
-    LaunchedEffect(settings.anchoredOverlayMode) {
-        browserState.syncOverlayMode(settings.anchoredOverlayMode)
+    LaunchedEffect(settings.anchoredOverlayMode, strings.isZh) {
+        browserState.syncOverlayMode(settings.anchoredOverlayMode, strings.isZh)
     }
 
     LaunchedEffect(browserState.toastToken) {
@@ -484,18 +491,24 @@ fun BrowserScreen(
                     FilterChip(
                         selected = activePlatform == SocialPlatform.XIAOHONGSHU,
                         onClick = { browserState.loadSite(WebUrlPolicy.XHS_URL) },
-                        label = { Text("小红书", fontWeight = FontWeight.SemiBold, fontSize = 12.sp) }
+                        label = {
+                            Text(
+                                SocialPlatform.XIAOHONGSHU.localizedShortLabel(strings.isZh),
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.sp
+                            )
+                        }
                     )
 
                     Spacer(modifier = Modifier.weight(1f))
 
                     CompactModeChip(
-                        label = "原App↗",
+                        label = strings.openInAppChip,
                         selected = isDetailPost,
                         onClick = { browserState.openInOfficialApp(context) }
                     )
                     CompactModeChip(
-                        label = if (browserState.desktopMode) "PC版" else "手机版",
+                        label = if (browserState.desktopMode) strings.pcModeChip else strings.mobileModeChip,
                         selected = browserState.desktopMode,
                         onClick = { browserState.toggleDesktopMode() }
                     )
@@ -506,7 +519,7 @@ fun BrowserScreen(
                     ) {
                         Icon(
                             Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "后退",
+                            contentDescription = strings.backDesc,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -516,7 +529,7 @@ fun BrowserScreen(
                     ) {
                         Icon(
                             Icons.Default.Refresh,
-                            contentDescription = "刷新",
+                            contentDescription = strings.refreshDesc,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -531,10 +544,10 @@ fun BrowserScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     val statusText = when {
-                        !settings.hasActiveApiKey() -> "仅 L1 本地规则 (已扫描 ${browserState.pageScannedCount})"
+                        !settings.hasActiveApiKey() -> strings.statusL1Only(browserState.pageScannedCount)
                         browserState.lastError != null -> "⚠ ${browserState.lastError}"
-                        browserState.isEvaluating -> "⏳ AI 筛选中 (已扫描 ${browserState.pageScannedCount} · 已净化 ${browserState.pageFlaggedCount})"
-                        else -> "🛡 已扫描 ${browserState.pageScannedCount} 条 · 已净化 ${browserState.pageFlaggedCount} 条"
+                        browserState.isEvaluating -> strings.statusEvaluating(browserState.pageScannedCount, browserState.pageFlaggedCount)
+                        else -> strings.statusIdle(browserState.pageScannedCount, browserState.pageFlaggedCount)
                     }
                     Text(
                         text = statusText,
@@ -550,17 +563,17 @@ fun BrowserScreen(
                     )
 
                     CompactModeChip(
-                        label = "折叠",
+                        label = strings.modeMask,
                         selected = settings.anchoredOverlayMode == AnchoredOverlayMode.MASK,
                         onClick = { onUpdateSettings { it.copy(anchoredOverlayMode = AnchoredOverlayMode.MASK) } }
                     )
                     CompactModeChip(
-                        label = "角标",
+                        label = strings.modeBadge,
                         selected = settings.anchoredOverlayMode == AnchoredOverlayMode.BADGE,
                         onClick = { onUpdateSettings { it.copy(anchoredOverlayMode = AnchoredOverlayMode.BADGE) } }
                     )
                     CompactModeChip(
-                        label = "暂停",
+                        label = strings.modePause,
                         selected = settings.anchoredOverlayMode == AnchoredOverlayMode.OFF,
                         onClick = { onUpdateSettings { it.copy(anchoredOverlayMode = AnchoredOverlayMode.OFF) } }
                     )
@@ -649,7 +662,7 @@ fun BrowserScreen(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "${verdict.category.displayLabel} $pct% · ${verdict.reason}",
+                            text = "${verdict.category.localizedLabel(strings.isZh)} $pct% · ${verdict.reason}",
                             color = Color.White,
                             fontSize = 12.sp,
                             maxLines = 1,

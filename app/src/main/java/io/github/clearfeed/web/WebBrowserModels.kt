@@ -213,19 +213,20 @@ object WebBridgeProtocol {
         pairs: List<Pair<String, FilterVerdict>>,
         settings: AppSettings
     ): String {
+        val isZh = settings.appLanguage.isChinese()
         val items = pairs.map { (domId, verdict) ->
             val shouldFlag = verdict.category.isFlagged && verdict.confidence >= settings.confidenceThreshold
             WebVerdictItem(
                 domId = domId,
                 postIdHash = verdict.postIdHash,
                 category = verdict.category.name,
-                categoryLabel = verdict.category.displayLabel,
-                shortLabel = verdict.category.shortLabel,
+                categoryLabel = verdict.category.localizedLabel(isZh),
+                shortLabel = verdict.category.localizedShortLabel(isZh),
                 badgeEmoji = verdict.category.badgeEmoji,
                 accentColor = colorLongToHex(verdict.category.accentColorHex),
                 confidence = verdict.confidence,
                 reason = verdict.reason,
-                sourceLabel = verdict.source.displayLabel,
+                sourceLabel = verdict.source.localizedLabel(isZh),
                 shouldFlag = shouldFlag,
                 allowFactCheck = shouldFlag &&
                     verdict.category == FilterCategory.SUSPECTED_MISINFO &&
@@ -235,12 +236,16 @@ object WebBridgeProtocol {
         return json.encodeToString(items)
     }
 
-    fun formatFactCheckJson(domId: String, result: Result<FactCheckResult>): String {
+    fun formatFactCheckJson(
+        domId: String,
+        result: Result<FactCheckResult>,
+        isZh: Boolean = true
+    ): String {
         val payload = result.fold(
             onSuccess = { fc ->
                 WebFactCheckPayload(
                     domId = domId,
-                    statusLabel = fc.verdict.displayLabel,
+                    statusLabel = fc.verdict.localizedLabel(isZh),
                     badgeEmoji = fc.verdict.badgeEmoji,
                     accentColor = colorLongToHex(fc.verdict.colorHex),
                     summary = fc.summary,
@@ -251,10 +256,10 @@ object WebBridgeProtocol {
             onFailure = { err ->
                 WebFactCheckPayload(
                     domId = domId,
-                    statusLabel = "核查失败",
+                    statusLabel = if (isZh) "核查失败" else "Verification Failed",
                     badgeEmoji = "⚠️",
                     accentColor = colorLongToHex(FactCheckStatus.UNVERIFIABLE.colorHex),
-                    summary = err.message ?: "请检查网络与 API Key",
+                    summary = err.message ?: if (isZh) "请检查网络与 API Key" else "Check network and API key",
                     sources = emptyList(),
                     isError = true
                 )
@@ -263,13 +268,13 @@ object WebBridgeProtocol {
         return json.encodeToString(payload)
     }
 
-    fun formatFactCheckLoadingJson(domId: String): String {
+    fun formatFactCheckLoadingJson(domId: String, isZh: Boolean = true): String {
         val payload = WebFactCheckPayload(
             domId = domId,
-            statusLabel = "正在联网核查...",
+            statusLabel = if (isZh) "正在联网核查..." else "Verifying...",
             badgeEmoji = "⏳",
             accentColor = "#60A5FA",
-            summary = "正在调用 Google Search 核查权威信源，请稍候...",
+            summary = if (isZh) "正在调用 Google Search 核查权威信源，请稍候..." else "Checking reliable sources via Google Search...",
             sources = emptyList(),
             isError = false
         )

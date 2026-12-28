@@ -3,6 +3,7 @@ package io.github.clearfeed.data
 import android.content.Context
 import android.content.SharedPreferences
 import io.github.clearfeed.model.AnchoredOverlayMode
+import io.github.clearfeed.model.AppLanguage
 import io.github.clearfeed.model.AppSettings
 import io.github.clearfeed.model.LlmProvider
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,6 +26,10 @@ class SettingsRepository private constructor(context: Context) {
     fun getCurrent(): AppSettings = _settings.value
 
     private fun readFromPrefs(): AppSettings {
+        val language = runCatching {
+            AppLanguage.valueOf(prefs.getString(KEY_APP_LANGUAGE, AppLanguage.SYSTEM.name) ?: AppLanguage.SYSTEM.name)
+        }.getOrDefault(AppLanguage.SYSTEM)
+
         val provider = runCatching {
             LlmProvider.valueOf(prefs.getString(KEY_LLM_PROVIDER, LlmProvider.GEMINI.name) ?: LlmProvider.GEMINI.name)
         }.getOrDefault(LlmProvider.GEMINI)
@@ -37,6 +42,7 @@ class SettingsRepository private constructor(context: Context) {
         }.getOrDefault(AnchoredOverlayMode.BADGE)
 
         return AppSettings(
+            appLanguage = language,
             enableX = prefs.getBoolean(KEY_ENABLE_X, true),
             enableXiaohongshu = prefs.getBoolean(KEY_ENABLE_XHS, true),
             enableSimulatorOverlay = prefs.getBoolean(KEY_ENABLE_SIM_OVERLAY, true),
@@ -46,6 +52,8 @@ class SettingsRepository private constructor(context: Context) {
             anchoredOverlayMode = anchoredMode,
             enableFactCheckButton = prefs.getBoolean(KEY_ENABLE_FACT_CHECK_BTN, true),
             enableAutoSwipeAds = prefs.getBoolean(KEY_ENABLE_AUTO_SWIPE, false),
+            enableAuthorAutoBlock = prefs.getBoolean(KEY_ENABLE_AUTHOR_AUTO_BLOCK, true),
+            authorAutoBlockThreshold = prefs.getInt(KEY_AUTHOR_AUTO_BLOCK_THRESHOLD, 3).coerceIn(2, 10),
             confidenceThreshold = prefs.getFloat(KEY_CONFIDENCE_THRESHOLD, 0.72f).coerceIn(0.50f, 0.95f),
             llmProvider = provider,
             geminiApiKey = prefs.getString(KEY_GEMINI_API_KEY, "") ?: "",
@@ -66,6 +74,7 @@ class SettingsRepository private constructor(context: Context) {
 
     private fun writeToPrefs(s: AppSettings) {
         prefs.edit()
+            .putString(KEY_APP_LANGUAGE, s.appLanguage.name)
             .putBoolean(KEY_ENABLE_X, s.enableX)
             .putBoolean(KEY_ENABLE_XHS, s.enableXiaohongshu)
             .putBoolean(KEY_ENABLE_SIM_OVERLAY, s.enableSimulatorOverlay)
@@ -75,6 +84,8 @@ class SettingsRepository private constructor(context: Context) {
             .putString(KEY_ANCHORED_MODE, s.anchoredOverlayMode.name)
             .putBoolean(KEY_ENABLE_FACT_CHECK_BTN, s.enableFactCheckButton)
             .putBoolean(KEY_ENABLE_AUTO_SWIPE, s.enableAutoSwipeAds)
+            .putBoolean(KEY_ENABLE_AUTHOR_AUTO_BLOCK, s.enableAuthorAutoBlock)
+            .putInt(KEY_AUTHOR_AUTO_BLOCK_THRESHOLD, s.authorAutoBlockThreshold.coerceIn(2, 10))
             .putFloat(KEY_CONFIDENCE_THRESHOLD, s.confidenceThreshold)
             .putString(KEY_LLM_PROVIDER, s.llmProvider.name)
             .putString(KEY_GEMINI_API_KEY, s.geminiApiKey)
@@ -90,6 +101,7 @@ class SettingsRepository private constructor(context: Context) {
 
     companion object {
         private const val PREFS_NAME = "clearfeed_settings"
+        private const val KEY_APP_LANGUAGE = "app_language"
         private const val KEY_ENABLE_X = "enable_x"
         private const val KEY_ENABLE_XHS = "enable_xhs"
         private const val KEY_ENABLE_SIM_OVERLAY = "enable_sim_overlay"
@@ -99,6 +111,8 @@ class SettingsRepository private constructor(context: Context) {
         private const val KEY_ANCHORED_MODE = "anchored_mode"
         private const val KEY_ENABLE_FACT_CHECK_BTN = "enable_fact_check_btn"
         private const val KEY_ENABLE_AUTO_SWIPE = "enable_auto_swipe"
+        private const val KEY_ENABLE_AUTHOR_AUTO_BLOCK = "enable_author_auto_block"
+        private const val KEY_AUTHOR_AUTO_BLOCK_THRESHOLD = "author_auto_block_threshold"
         private const val KEY_CONFIDENCE_THRESHOLD = "confidence_threshold"
         private const val KEY_LLM_PROVIDER = "llm_provider"
         private const val KEY_GEMINI_API_KEY = "gemini_api_key"

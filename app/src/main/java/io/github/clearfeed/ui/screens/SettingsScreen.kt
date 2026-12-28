@@ -40,18 +40,21 @@ import androidx.compose.ui.unit.dp
 import io.github.clearfeed.filter.GeminiInteractionsClient
 import io.github.clearfeed.filter.OpenAiCompatibleClient
 import io.github.clearfeed.model.AnchoredOverlayMode
+import io.github.clearfeed.model.AppLanguage
 import io.github.clearfeed.model.AppSettings
 import io.github.clearfeed.model.ExtractedPost
 import io.github.clearfeed.model.LlmProvider
 import io.github.clearfeed.model.NodeBounds
 import io.github.clearfeed.model.ScreenContext
 import io.github.clearfeed.model.SocialPlatform
+import io.github.clearfeed.ui.i18n.ClearFeedStrings
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
+    strings: ClearFeedStrings,
     settings: AppSettings,
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit
 ) {
@@ -69,26 +72,59 @@ fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Text(
-            text = "悬浮与模型配置",
+            text = strings.settingsTitle,
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold
         )
 
-        // Overlay Interaction Mode Card
+        // Language Switcher Card
+        Card(shape = RoundedCornerShape(16.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = strings.languageTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = settings.appLanguage == AppLanguage.SYSTEM,
+                        onClick = { onUpdateSettings { it.copy(appLanguage = AppLanguage.SYSTEM) } },
+                        label = { Text(strings.langSystem) }
+                    )
+                    FilterChip(
+                        selected = settings.appLanguage == AppLanguage.EN,
+                        onClick = { onUpdateSettings { it.copy(appLanguage = AppLanguage.EN) } },
+                        label = { Text(strings.langEn) }
+                    )
+                    FilterChip(
+                        selected = settings.appLanguage == AppLanguage.ZH,
+                        onClick = { onUpdateSettings { it.copy(appLanguage = AppLanguage.ZH) } },
+                        label = { Text(strings.langZh) }
+                    )
+                }
+            }
+        }
+
+        // Overlay Interaction & Auto-Block Card
         Card(shape = RoundedCornerShape(16.dp)) {
             Column(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "悬浮交互模式（全部默认点击穿透）",
+                    text = strings.overlayCardTitle,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold
                 )
 
                 SwitchRow(
-                    title = "顶部灵动岛胶囊提醒",
-                    subtitle = "在状态栏下方轻量滑出原因提示，适合小红书详情页",
+                    title = strings.topCapsuleTitle,
+                    subtitle = strings.topCapsuleDesc,
                     checked = settings.enableTopCapsule,
                     onCheckedChange = { checked -> onUpdateSettings { it.copy(enableTopCapsule = checked) } }
                 )
@@ -96,7 +132,7 @@ fun SettingsScreen(
                 if (settings.enableTopCapsule) {
                     val sec = settings.topCapsuleDurationMs / 1000f
                     Text(
-                        text = "胶囊自动收起时长：${"%.1f".format(sec)} 秒",
+                        text = strings.capsuleDurationLabel("%.1f".format(sec)),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -112,7 +148,7 @@ fun SettingsScreen(
                 HorizontalDivider()
 
                 Text(
-                    text = "帖子位置贴合提示（滑动即隐，停顿才显）",
+                    text = strings.anchoredModeTitle,
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Medium
                 )
@@ -124,12 +160,12 @@ fun SettingsScreen(
                         FilterChip(
                             selected = settings.anchoredOverlayMode == mode,
                             onClick = { onUpdateSettings { it.copy(anchoredOverlayMode = mode) } },
-                            label = { Text(mode.displayName) }
+                            label = { Text(mode.localizedName(strings.isZh)) }
                         )
                     }
                 }
                 Text(
-                    text = settings.anchoredOverlayMode.description,
+                    text = settings.anchoredOverlayMode.localizedDescription(strings.isZh),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -137,21 +173,46 @@ fun SettingsScreen(
                 HorizontalDivider()
 
                 SwitchRow(
-                    title = "疑似不实显示「🔍 联网核查」按钮",
-                    subtitle = "仅命中疑似谣言时胶囊上的小按钮可点击，其余区域依旧完全穿透",
+                    title = strings.authorBlockTitle,
+                    subtitle = strings.authorBlockDesc,
+                    checked = settings.enableAuthorAutoBlock,
+                    onCheckedChange = { checked -> onUpdateSettings { it.copy(enableAuthorAutoBlock = checked) } }
+                )
+
+                if (settings.enableAuthorAutoBlock) {
+                    Text(
+                        text = strings.authorBlockThresholdLabel(settings.authorAutoBlockThreshold),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Slider(
+                        value = settings.authorAutoBlockThreshold.toFloat(),
+                        onValueChange = { v ->
+                            onUpdateSettings { it.copy(authorAutoBlockThreshold = v.roundToInt().coerceIn(2, 10)) }
+                        },
+                        valueRange = 2f..10f,
+                        steps = 7
+                    )
+                }
+
+                HorizontalDivider()
+
+                SwitchRow(
+                    title = strings.factCheckBtnTitle,
+                    subtitle = strings.factCheckBtnDesc,
                     checked = settings.enableFactCheckButton,
                     onCheckedChange = { checked -> onUpdateSettings { it.copy(enableFactCheckButton = checked) } }
                 )
                 SwitchRow(
-                    title = "高置信度广告自动上滑跳过（实验性）",
-                    subtitle = "仅在详情页置信度 >= 90% 时触发，2.5s 冷却防误滑",
+                    title = strings.autoSwipeTitle,
+                    subtitle = strings.autoSwipeDesc,
                     checked = settings.enableAutoSwipeAds,
                     onCheckedChange = { checked -> onUpdateSettings { it.copy(enableAutoSwipeAds = checked) } }
                 )
 
                 val pct = (settings.confidenceThreshold * 100).roundToInt()
                 Text(
-                    text = "触发灵敏度阈值：$pct%（越高越保守、误杀越少）",
+                    text = strings.confidenceLabel(pct),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -170,12 +231,12 @@ fun SettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "大模型 API 配置（BYOK 本地直连）",
+                    text = strings.llmCardTitle,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
-                    text = "API Key 仅保存在本机应用私有存储中，直接请求官方接口，不经过任何第三方服务器。",
+                    text = strings.llmCardDesc,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -189,7 +250,10 @@ fun SettingsScreen(
                             selected = settings.llmProvider == provider,
                             onClick = { onUpdateSettings { it.copy(llmProvider = provider) } },
                             label = {
-                                Text(if (provider == LlmProvider.GEMINI) "Gemini API (推荐)" else "OpenAI 兼容接口")
+                                Text(
+                                    if (provider == LlmProvider.GEMINI) strings.providerGeminiShort
+                                    else strings.providerOpenAiShort
+                                )
                             }
                         )
                     }
@@ -205,12 +269,12 @@ fun SettingsScreen(
                         visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
                         trailingIcon = {
                             TextButton(onClick = { showApiKey = !showApiKey }) {
-                                Text(if (showApiKey) "隐藏" else "显示")
+                                Text(if (showApiKey) strings.hideKey else strings.showKey)
                             }
                         }
                     )
 
-                    Text("极速初筛模型（L2）", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                    Text(strings.fastModelTitle, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         AppSettings.GEMINI_FAST_MODEL_PRESETS.forEach { model ->
                             FilterChip(
@@ -224,11 +288,11 @@ fun SettingsScreen(
                         value = settings.geminiFastModel,
                         onValueChange = { v -> onUpdateSettings { it.copy(geminiFastModel = v) } },
                         modifier = Modifier.fillMaxWidth(),
-                        label = { Text("自定义初筛模型 ID") },
+                        label = { Text(strings.customFastModelLabel) },
                         singleLine = true
                     )
 
-                    Text("联网事实核查模型（L3 Search Grounding）", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                    Text(strings.factCheckModelTitle, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         AppSettings.GEMINI_FACT_CHECK_MODEL_PRESETS.forEach { model ->
                             FilterChip(
@@ -270,7 +334,7 @@ fun SettingsScreen(
                         value = settings.openAiBaseUrl,
                         onValueChange = { v -> onUpdateSettings { it.copy(openAiBaseUrl = v) } },
                         modifier = Modifier.fillMaxWidth(),
-                        label = { Text("Base URL") },
+                        label = { Text(strings.baseUrlLabel) },
                         singleLine = true
                     )
                     OutlinedTextField(
@@ -282,7 +346,7 @@ fun SettingsScreen(
                         visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
                         trailingIcon = {
                             TextButton(onClick = { showApiKey = !showApiKey }) {
-                                Text(if (showApiKey) "隐藏" else "显示")
+                                Text(if (showApiKey) strings.hideKey else strings.showKey)
                             }
                         }
                     )
@@ -290,7 +354,7 @@ fun SettingsScreen(
                         value = settings.openAiModel,
                         onValueChange = { v -> onUpdateSettings { it.copy(openAiModel = v) } },
                         modifier = Modifier.fillMaxWidth(),
-                        label = { Text("模型名称") },
+                        label = { Text(strings.modelNameLabel) },
                         singleLine = true
                     )
                 }
@@ -303,7 +367,7 @@ fun SettingsScreen(
                         enabled = !testing,
                         onClick = {
                             testing = true
-                            testStatus = "正在发送 1 条测试请求..."
+                            testStatus = strings.testingStatus
                             scope.launch {
                                 val start = System.currentTimeMillis()
                                 val sample = ExtractedPost(
@@ -311,7 +375,11 @@ fun SettingsScreen(
                                     platform = SocialPlatform.X,
                                     screenContext = ScreenContext.SINGLE_COLUMN_FEED,
                                     author = "@test",
-                                    content = "姐妹们听劝！别再用某大牌精华了，我刚换了XX小众瓶直接嫩回18岁，链接放主页了",
+                                    content = if (strings.isZh) {
+                                        "姐妹们听劝！别再用某大牌精华了，我刚换了XX小众瓶直接嫩回18岁，链接放主页了"
+                                    } else {
+                                        "Stop wasting money on luxury serums! This hidden dupe completely changed my skin—link in bio!"
+                                    },
                                     bounds = NodeBounds(0, 0, 1080, 300)
                                 )
                                 val client = if (settings.llmProvider == LlmProvider.GEMINI) {
@@ -326,18 +394,22 @@ fun SettingsScreen(
                                     val first = list.firstOrNull()
                                     testSucceeded = true
                                     testStatus = if (first != null) {
-                                        "连接成功 (${elapsed}ms)：判定为「${first.category.displayLabel}」· ${first.reason}"
+                                        strings.testOkResult(
+                                            elapsed,
+                                            first.category.localizedLabel(strings.isZh),
+                                            first.reason
+                                        )
                                     } else {
-                                        "连接成功 (${elapsed}ms)，但未解析到结果项"
+                                        strings.testOkEmpty(elapsed)
                                     }
                                 }.onFailure { err ->
                                     testSucceeded = false
-                                    testStatus = "测试失败 (${elapsed}ms)：${err.message}"
+                                    testStatus = strings.testFailed(elapsed, err.message ?: "Unknown")
                                 }
                             }
                         }
                     ) {
-                        Text(if (testing) "测试中..." else "测试 API 连接")
+                        Text(if (testing) strings.testingApiBtn else strings.testApiBtn)
                     }
                 }
 
@@ -358,7 +430,7 @@ fun SettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "自定义规则与补充偏好",
+                    text = strings.customRulesTitle,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -366,15 +438,15 @@ fun SettingsScreen(
                     value = settings.customBlockedKeywords,
                     onValueChange = { v -> onUpdateSettings { it.copy(customBlockedKeywords = v) } },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("本地秒杀关键词（逗号或换行分隔）") },
+                    label = { Text(strings.keywordsLabel) },
                     minLines = 2
                 )
                 OutlinedTextField(
                     value = settings.customPromptInstructions,
                     onValueChange = { v -> onUpdateSettings { it.copy(customPromptInstructions = v) } },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("补充给 AI 的个性化过滤要求（可选）") },
-                    placeholder = { Text("例如：重点屏蔽 AI 卖课、情感鸡汤与币圈带单") },
+                    label = { Text(strings.customPromptLabel) },
+                    placeholder = { Text(strings.customPromptPlaceholder) },
                     minLines = 2
                 )
             }

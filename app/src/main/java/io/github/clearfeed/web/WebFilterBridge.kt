@@ -90,13 +90,14 @@ class WebFilterBridge(
         val pageUrl = urlProvider()
         val parsed = WebBridgeProtocol.parseSinglePost(rawPostJson, pageUrl) ?: return
         val settings = settingsRepository.getCurrent()
+        val isZh = settings.appLanguage.isChinese()
 
-        val loadingJson = WebBridgeProtocol.formatFactCheckLoadingJson(domId)
+        val loadingJson = WebBridgeProtocol.formatFactCheckLoadingJson(domId, isZh)
         evaluateJs("window.__clearFeedApplyFactCheck && window.__clearFeedApplyFactCheck($loadingJson);")
 
         scope.launch(Dispatchers.IO) {
             val result = filterPipeline.factCheck(parsed.second, settings)
-            val payloadJson = WebBridgeProtocol.formatFactCheckJson(domId, result)
+            val payloadJson = WebBridgeProtocol.formatFactCheckJson(domId, result, isZh)
             evaluateJs("window.__clearFeedApplyFactCheck && window.__clearFeedApplyFactCheck($payloadJson);")
         }
     }

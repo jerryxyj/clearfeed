@@ -1,6 +1,7 @@
 package io.github.clearfeed
 
 import io.github.clearfeed.filter.GeminiInteractionsClient
+import io.github.clearfeed.model.AppLanguage
 import io.github.clearfeed.model.AppSettings
 import io.github.clearfeed.model.ExtractedPost
 import io.github.clearfeed.model.FactCheckStatus
@@ -8,6 +9,7 @@ import io.github.clearfeed.model.FilterCategory
 import io.github.clearfeed.model.NodeBounds
 import io.github.clearfeed.model.ScreenContext
 import io.github.clearfeed.model.SocialPlatform
+import io.github.clearfeed.model.TokenUsage
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.boolean
@@ -140,6 +142,59 @@ class GeminiInteractionsClientTest {
         val genCfg = reqJson["generation_config"]!!.jsonObject
         assertEquals("low", genCfg["thinking_level"]?.jsonPrimitive?.content)
         assertNull(genCfg["temperature"])
+    }
+
+    @Test
+    fun classifyBatch_reportsTokenUsageAndUsesEnglishPromptWhenEn() = runTest {
+        val responseBody = """
+            {
+              "id": "int_004",
+              "usage": {
+                "total_input_tokens": 400,
+                "total_output_tokens": 80,
+                "total_thought_tokens": 20
+              },
+              "steps": [
+                {
+                  "type": "model_output",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "{\"results\":[{\"id\":\"u1\",\"category\":\"SOFT_AD\",\"confidence\":0.91,\"reason\":\"Disguised product seeding\"}]}"
+                    }
+                  ]
+                }
+              ]
+            }
+        """.trimIndent()
+        server.enqueue(MockResponse().setResponseCode(200).setBody(responseBody))
+
+        val settings = AppSettings(
+            appLanguage = AppLanguage.EN,
+            geminiApiKey = "test-key",
+            geminiFastModel = "gemini-3.5-flash-lite"
+        )
+        val post = ExtractedPost(
+            postIdHash = "u1",
+            platform = SocialPlatform.X,
+            screenContext = ScreenContext.SINGLE_COLUMN_FEED,
+            author = "@seller",
+            content = "Hidden serum dupe! Link in bio.",
+            bounds = NodeBounds(0, 0, 1080, 400)
+        )
+
+        var capturedUsage: TokenUsage? = null
+        val result = client.classifyBatch(listOf(post), settings) { capturedUsage = it }
+        assertTrue(result.isSuccess)
+        assertEquals(400L, capturedUsage?.inputTokens)
+        assertEquals(80L, capturedUsage?.outputTokens)
+        assertEquals(20L, capturedUsage?.thoughtTokens)
+        assertTrue((capturedUsage?.estimatedCostUsd ?: 0.0) > 0.0)
+
+        val recorded = server.takeRequest()
+        val reqJson = json.parseToJsonElement(recorded.body.readUtf8()).jsonObject
+        val sys = reqJson["system_instruction"]!!.jsonPrimitive.content
+        assertTrue(sys.contains("You are ClearFeed"))
     }
 
     @Test

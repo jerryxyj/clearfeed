@@ -54,6 +54,7 @@ import io.github.clearfeed.model.SocialPlatform
 import io.github.clearfeed.model.VerdictSource
 import io.github.clearfeed.model.computePostHash
 import io.github.clearfeed.parser.SimulatorPlatformAdapter
+import io.github.clearfeed.ui.i18n.ClearFeedStrings
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -66,6 +67,7 @@ private data class SamplePostSpec(
 
 @Composable
 fun SimulatorScreen(
+    strings: ClearFeedStrings,
     settings: AppSettings,
     filterPipeline: FilterPipeline,
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit
@@ -86,12 +88,12 @@ fun SimulatorScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = "模拟测试场",
+                text = strings.simTitle,
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold
             )
             Text(
-                text = "无需打开 X / 小红书，直接在此预览「顶部灵动岛胶囊」与「贴合微角标 / 半透明折叠遮罩」的实际观感。",
+                text = strings.simSubtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -145,15 +147,15 @@ fun SimulatorScreen(
                                         }
 
                                     statusBanner = when {
-                                        pipelineResult.lastError != null -> "L1 完成，但 LLM 调用失败：${pipelineResult.lastError}"
-                                        usedDemoFallback -> "已运行 L1 本地规则；未配置 API Key，其余卡片为演示标注（填入 Key 后可真实调用）"
-                                        else -> "已完成真实流水线筛选（共分析 ${posts.size} 条，本次调 LLM ${pipelineResult.llmCalledCount} 条）"
+                                        pipelineResult.lastError != null -> strings.simErrorBanner(pipelineResult.lastError)
+                                        usedDemoFallback -> strings.simDemoFallbackBanner
+                                        else -> strings.simLiveDoneBanner(posts.size, pipelineResult.llmCalledCount)
                                     }
                                     isRunning = false
                                 }
                             }
                         ) {
-                            Text(if (isRunning) "筛选中..." else "运行真实筛选流水线")
+                            Text(if (isRunning) strings.simRunningBtn else strings.simRunBtn)
                         }
                         OutlinedButton(
                             onClick = {
@@ -162,7 +164,7 @@ fun SimulatorScreen(
                                 statusBanner = null
                             }
                         ) {
-                            Text("清空")
+                            Text(strings.simClearBtn)
                         }
                     }
 
@@ -171,12 +173,12 @@ fun SimulatorScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("样式对比：", style = MaterialTheme.typography.bodySmall)
+                        Text(strings.simStyleCompare, style = MaterialTheme.typography.bodySmall)
                         AnchoredOverlayMode.entries.forEach { mode ->
                             FilterChip(
                                 selected = settings.anchoredOverlayMode == mode,
                                 onClick = { onUpdateSettings { it.copy(anchoredOverlayMode = mode) } },
-                                label = { Text(mode.displayName) }
+                                label = { Text(mode.localizedName(strings.isZh)) }
                             )
                         }
                     }
@@ -187,8 +189,8 @@ fun SimulatorScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("允许无障碍服务在此页实机弹窗", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
-                            Text("开启无障碍后，系统级悬浮窗会直接贴合下方卡片", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(strings.simAllowOverlayTitle, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                            Text(strings.simAllowOverlayDesc, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Switch(
                             checked = settings.enableSimulatorOverlay,
@@ -218,6 +220,7 @@ fun SimulatorScreen(
                 )
 
                 SimulatorPostCard(
+                    strings = strings,
                     post = post,
                     verdict = verdict,
                     overlayMode = settings.anchoredOverlayMode,
@@ -261,7 +264,7 @@ fun SimulatorScreen(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "${v.category.displayLabel} $pct% · ${v.reason}",
+                        text = "${v.category.localizedLabel(strings.isZh)} $pct% · ${v.reason}",
                         color = Color.White,
                         fontSize = 12.5.sp,
                         maxLines = 1
@@ -269,7 +272,7 @@ fun SimulatorScreen(
                     if (v.category == FilterCategory.SUSPECTED_MISINFO && settings.enableFactCheckButton) {
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "🔍 核查",
+                            text = strings.simVerifyBtn,
                             color = Color.White,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
@@ -287,6 +290,7 @@ fun SimulatorScreen(
 
 @Composable
 private fun SimulatorPostCard(
+    strings: ClearFeedStrings,
     post: ExtractedPost,
     verdict: FilterVerdict?,
     overlayMode: AnchoredOverlayMode,
@@ -319,7 +323,7 @@ private fun SimulatorPostCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = post.platform.shortLabel,
+                        text = post.platform.localizedShortLabel(strings.isZh),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier
@@ -346,7 +350,7 @@ private fun SimulatorPostCard(
                 )
                 if (verdict != null && !isFlagged) {
                     Text(
-                        text = "✅ 判定为正常内容（${verdict.source.displayLabel}）",
+                        text = strings.simNormalBadge(verdict.source.localizedLabel(strings.isZh)),
                         style = MaterialTheme.typography.labelSmall,
                         color = Color(0xFF10B981)
                     )
@@ -368,7 +372,7 @@ private fun SimulatorPostCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "${verdict.category.badgeEmoji} ${verdict.category.shortLabel} $pct%",
+                    text = "${verdict.category.badgeEmoji} ${verdict.category.localizedShortLabel(strings.isZh)} $pct%",
                     color = Color.White,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold
@@ -392,14 +396,14 @@ private fun SimulatorPostCard(
                     modifier = Modifier.padding(16.dp)
                 ) {
                     Text(
-                        text = "🙈 已折叠${verdict.category.displayLabel} ($pct%)",
+                        text = strings.simCollapsedTitle(verdict.category.localizedLabel(strings.isZh), pct),
                         color = accent,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "${verdict.reason} · 手指照常滑动略过",
+                        text = strings.simCollapsedHint(verdict.reason),
                         color = Color(0xFFD0D6E0),
                         fontSize = 11.5.sp
                     )

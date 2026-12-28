@@ -27,6 +27,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,14 +38,22 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.clearfeed.model.AppSettings
 import io.github.clearfeed.model.FilterStats
+import io.github.clearfeed.model.SocialPlatform
+import io.github.clearfeed.model.UsageStats
+import io.github.clearfeed.ui.i18n.ClearFeedStrings
 import io.github.clearfeed.web.WebUrlPolicy
+import java.util.Locale
 
 @Composable
 fun DashboardScreen(
+    strings: ClearFeedStrings,
     isServiceRunning: Boolean,
     settings: AppSettings,
     stats: FilterStats,
+    usageStats: UsageStats,
+    blockedAuthorsCount: Int,
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
+    onResetUsageStats: () -> Unit,
     onNavigateToSettings: () -> Unit,
     onNavigateToSimulator: () -> Unit,
     onOpenBrowser: (String) -> Unit
@@ -59,12 +68,12 @@ fun DashboardScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Text(
-            text = "净流 AI · ClearFeed",
+            text = strings.appTitle,
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold
         )
         Text(
-            text = "双引擎净化 X 与小红书：内置 AI 净化浏览器（免无障碍）+ 可选原生无障碍",
+            text = strings.appSubtitle,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -83,22 +92,22 @@ fun DashboardScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "🌐 AI 净化浏览器（免无障碍 · 推荐）",
+                    text = strings.browserCardTitle,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onPrimaryContainer
                 )
                 Text(
-                    text = "无需无障碍或悬浮窗权限，企业托管手机可用。直接在网页流内折叠广告、软广与疑似不实内容，并支持点击「🔍 核查」联网辟谣。",
+                    text = strings.browserCardDesc,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { onOpenBrowser(WebUrlPolicy.X_URL) }) {
-                        Text("刷 X (Twitter)")
+                        Text(strings.openXBtn)
                     }
                     Button(onClick = { onOpenBrowser(WebUrlPolicy.XHS_URL) }) {
-                        Text("刷小红书")
+                        Text(strings.openXhsBtn)
                     }
                 }
             }
@@ -130,18 +139,14 @@ fun DashboardScreen(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = if (isServiceRunning) "原生无障碍守护运行中" else "原生无障碍模式（可选）",
+                        text = if (isServiceRunning) strings.a11yRunning else strings.a11yOptional,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = if (isServiceRunning) Color.White else MaterialTheme.colorScheme.onSurface
                     )
                 }
                 Text(
-                    text = if (isServiceRunning) {
-                        "打开原生 X 或小红书并停顿浏览时，将自动在后台分析当前屏幕帖子并弹出不挡手的穿透式提示。"
-                    } else {
-                        "如公司管理员策略禁用了无障碍权限，直接使用上方「AI 净化浏览器」即可完整体验自动折叠。"
-                    },
+                    text = if (isServiceRunning) strings.a11yRunningDesc else strings.a11yOptionalDesc,
                     style = MaterialTheme.typography.bodySmall,
                     color = if (isServiceRunning) Color(0xFFD1FAE5) else MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -151,10 +156,10 @@ fun DashboardScreen(
                             context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                         }
                     ) {
-                        Text(if (isServiceRunning) "管理无障碍权限" else "开启无障碍")
+                        Text(if (isServiceRunning) strings.manageA11yBtn else strings.enableA11yBtn)
                     }
                     OutlinedButton(onClick = onNavigateToSimulator) {
-                        Text("去模拟场体验")
+                        Text(strings.goSimulatorBtn)
                     }
                 }
             }
@@ -181,9 +186,9 @@ fun DashboardScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = if (settings.hasActiveApiKey()) {
-                            "大模型已就绪 · ${settings.llmProvider.name}"
+                            "${strings.apiReadyPrefix}${settings.llmProvider.name}"
                         } else {
-                            "尚未填写 API Key（当前仅启用 L1 本地规则）"
+                            strings.apiMissingTitle
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.SemiBold,
@@ -194,11 +199,7 @@ fun DashboardScreen(
                         }
                     )
                     Text(
-                        text = if (settings.hasActiveApiKey()) {
-                            "直连客户端 BYOK 模式，零中间服务器"
-                        } else {
-                            "填写 Gemini Key 可识别暗广/软广并开启联网事实核查"
-                        },
+                        text = if (settings.hasActiveApiKey()) strings.apiReadyDesc else strings.apiMissingDesc,
                         style = MaterialTheme.typography.bodySmall,
                         color = if (settings.hasActiveApiKey()) {
                             MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
@@ -209,14 +210,14 @@ fun DashboardScreen(
                 }
                 Spacer(modifier = Modifier.width(8.dp))
                 OutlinedButton(onClick = onNavigateToSettings) {
-                    Text("配置")
+                    Text(strings.configureBtn)
                 }
             }
         }
 
         // 2x2 Stats Grid
         Text(
-            text = "净化统计",
+            text = strings.statsTitle,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold
         )
@@ -226,13 +227,13 @@ fun DashboardScreen(
         ) {
             StatCard(
                 modifier = Modifier.weight(1f),
-                title = "已扫描帖子",
+                title = strings.statScanned,
                 value = stats.totalScanned.toString(),
                 accent = MaterialTheme.colorScheme.primary
             )
             StatCard(
                 modifier = Modifier.weight(1f),
-                title = "已拦截广告/引流",
+                title = strings.statAds,
                 value = stats.adsFlagged.toString(),
                 accent = Color(0xFFF59E0B)
             )
@@ -243,48 +244,107 @@ fun DashboardScreen(
         ) {
             StatCard(
                 modifier = Modifier.weight(1f),
-                title = "预警疑似不实",
+                title = strings.statMisinfo,
                 value = stats.misinfoFlagged.toString(),
                 accent = Color(0xFFEF4444)
             )
             StatCard(
                 modifier = Modifier.weight(1f),
-                title = "缓存秒杀次数",
+                title = strings.statCacheHits,
                 value = stats.cacheHits.toString(),
                 accent = Color(0xFF10B981)
             )
+        }
+
+        // Token Usage & Estimated Cost Card
+        Card(shape = RoundedCornerShape(16.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = strings.usageCardTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    if (usageStats.totalRequests > 0 || usageStats.totalTokens > 0L) {
+                        TextButton(onClick = onResetUsageStats) {
+                            Text(strings.usageResetBtn)
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    MiniMetric(
+                        modifier = Modifier.weight(1f),
+                        label = strings.usageCalls,
+                        value = usageStats.totalRequests.toString()
+                    )
+                    MiniMetric(
+                        modifier = Modifier.weight(1f),
+                        label = strings.usageTokens,
+                        value = "${formatTokenCount(usageStats.totalInputTokens)} / ${formatTokenCount(usageStats.totalOutputTokens + usageStats.totalThoughtTokens)}"
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    MiniMetric(
+                        modifier = Modifier.weight(1f),
+                        label = strings.usageCost,
+                        value = String.format(Locale.US, "~$%.4f", usageStats.estimatedCostUsd),
+                        valueColor = Color(0xFF10B981)
+                    )
+                    MiniMetric(
+                        modifier = Modifier.weight(1f),
+                        label = strings.usageBlockedAuthors,
+                        value = blockedAuthorsCount.toString(),
+                        valueColor = Color(0xFFF59E0B)
+                    )
+                }
+            }
         }
 
         // Platform Toggles
         Card(shape = RoundedCornerShape(16.dp)) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Text(
-                    text = "守护平台开关",
+                    text = strings.platformTogglesTitle,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold
                 )
                 Spacer(modifier = Modifier.height(8.dp))
 
                 PlatformToggleRow(
-                    title = "X (Twitter)",
-                    subtitle = "单列全文流 · 自动识别推广硬广、软广与煽动谣言",
+                    title = SocialPlatform.X.localizedName(strings.isZh),
+                    subtitle = strings.platformXDesc,
                     checked = settings.enableX,
                     onCheckedChange = { checked -> onUpdateSettings { it.copy(enableX = checked) } }
                 )
                 HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
                 PlatformToggleRow(
-                    title = "小红书",
-                    subtitle = "双列瀑布流标题初筛 + 笔记详情页长文深度避雷",
+                    title = SocialPlatform.XIAOHONGSHU.localizedName(strings.isZh),
+                    subtitle = strings.platformXhsDesc,
                     checked = settings.enableXiaohongshu,
                     onCheckedChange = { checked -> onUpdateSettings { it.copy(enableXiaohongshu = checked) } }
                 )
                 HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
                 PlatformToggleRow(
-                    title = "纯图笔记看图鉴广 (Android 11+)",
+                    title = strings.platformVisionTitle,
                     subtitle = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                        "正文极短时自动截取缩略图发给 Gemini 多模态识别图中广告字"
+                        strings.platformVisionDescSupported
                     } else {
-                        "当前系统低于 Android 11，暂不支持静默截屏"
+                        strings.platformVisionDescUnsupported
                     },
                     checked = settings.enableMultimodalScreenshot,
                     enabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R,
@@ -328,6 +388,28 @@ private fun StatCard(
 }
 
 @Composable
+private fun MiniMetric(
+    modifier: Modifier = Modifier,
+    label: String,
+    value: String,
+    valueColor: Color = MaterialTheme.colorScheme.onSurface
+) {
+    Column(modifier = modifier) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = valueColor
+        )
+    }
+}
+
+@Composable
 private fun PlatformToggleRow(
     title: String,
     subtitle: String,
@@ -358,5 +440,13 @@ private fun PlatformToggleRow(
             enabled = enabled,
             onCheckedChange = onCheckedChange
         )
+    }
+}
+
+private fun formatTokenCount(tokens: Long): String {
+    return when {
+        tokens >= 1_000_000L -> String.format(Locale.US, "%.2fM", tokens / 1_000_000.0)
+        tokens >= 1_000L -> String.format(Locale.US, "%.1fK", tokens / 1_000.0)
+        else -> tokens.toString()
     }
 }
