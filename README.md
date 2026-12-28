@@ -1,85 +1,87 @@
-# ClearFeed（净流 AI）
+# ClearFeed
 
 [![Android CI](https://github.com/jerryxyj/clearfeed/actions/workflows/android-ci.yml/badge.svg)](https://github.com/jerryxyj/clearfeed/actions/workflows/android-ci.yml)
 [![Release](https://img.shields.io/github/v/release/jerryxyj/clearfeed?include_prereleases)](https://github.com/jerryxyj/clearfeed/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
-> 面向 **X (`x.com` / `com.twitter.android`)** 与 **小红书 (`xiaohongshu.com` / `com.xingin.xhs`)** 的开源 Android AI 净化工具。  
-> 提供 **双引擎模式**：**内置 AI 净化浏览器（免无障碍 · 支持企业托管设备，网页 DOM 直接折叠）** + **原生无障碍穿透式微悬浮层（可选）**。
+**English** | [简体中文](./README.zh-CN.md)
+
+> An open-source Android AI filter for **X (`x.com` / `com.twitter.android`)** and **Xiaohongshu / RedNote (`xiaohongshu.com` / `rednote.com` / `com.xingin.xhs`)**.  
+> Built with a **dual-engine architecture**: a **Built-in AI Clean Browser (zero Accessibility permissions, works on corporate MDM devices)** + an **Optional Native Accessibility Pass-Through Overlay**.
 
 ---
 
-## 核心特性
+## Key Features
 
-- **双引擎自由选择（兼容企业 MDM 策略）**
-  - **内置 AI 净化浏览器（免无障碍 · 推荐）**：直接内嵌 `WebView` 打开 X 与小红书（自动识别 `xiaohongshu.com` 与海外重定向域名 `rednote.com`）网页版，通过 JS 注入监听信息流并在 DOM 层直接**折叠广告/软广**或打上**内联角标**；支持一键切换手机版/PC版 UA、拦截第三方 App 深链劫持，并提供顶栏 **`原App↗`** 按钮一键跳转官方 App 评论，完全不需要无障碍或悬浮窗权限。
-  - **原生无障碍穿透式微悬浮（可选）**：所有悬浮角标与半透明遮罩均启用 `FLAG_NOT_TOUCHABLE`（点击与滑动直接穿透至底层 App）；滑动立即隐藏贴合层，停顿 `220ms` 后再渲染。
-- **双模式自由切换**
-  - **顶部灵动岛胶囊提醒**：在状态栏下方轻量滑出原因提示，特别适合小红书笔记详情页；命中疑似谣言时提供「`🔍 核查`」按钮触发联网事实核查。
-  - **帖子位置贴合角标 / 整帖半透明遮罩**：支持在 `右上角微角标` 与 `整帖半透明折叠遮罩` 之间一键切换对比手感。
-- **三级漏斗筛选引擎（低延迟 + 极低成本）**
-  1. **L1 本地规则（0ms，零成本）**：直接识别官方推广标记（`Promoted` / `广告` / `品牌合作`）、币圈返佣引流、私域导流与用户自定义关键词。
-  2. **L2 极速 LLM 批量初筛**：每次最多打包 6 条帖子调用 **`gemini-3.5-flash-lite`**（或任意 OpenAI 兼容接口，如 DeepSeek / Ollama），强制 JSON Schema 结构化输出；所有请求均携带 `"store": false`。
-  3. **L3 联网搜索事实核查**：点击疑似不实胶囊上的「`🔍 核查`」时，调用 **`gemini-helium` + Google Search Grounding** 查证权威信源并弹窗展示结论与信源域名。
-- **本地 SQLite 哈希缓存**：已判定帖子（含正常帖子）本地缓存，二次刷到 0ms 直接命中，并支持在「记录」页一键「标记误判（加白名单）」。
-- **内置模拟测试场**：无需打开第三方 App 即可直接预览胶囊、微角标与遮罩效果；开启无障碍后亦可在模拟页触发真实系统悬浮层。
-- **BYOK（自带 API Key）**：开源无中间服务器，API Key 仅保存在本机应用私有存储中。
+- **Dual-Engine Design (Corporate MDM Friendly)**
+  - **Built-in AI Clean Browser (No Accessibility Needed · Recommended)**: Loads X (mobile web) and Xiaohongshu / RedNote (auto-detected `xiaohongshu.com` & `rednote.com`, desktop web with pinch-to-zoom for web login) inside an embedded `WebView`. Injects lightweight DOM scripts to **collapse ads/soft-ads directly in the feed** or display compact inline badges, blocks external app-hijack deep links, and includes a one-tap **`原App↗` (Open in Official App)** button for commenting directly in the native client.
+  - **Native Accessibility Pass-Through Overlay (Optional)**: All anchored badges and translucent collapse masks use `FLAG_NOT_TOUCHABLE` so scrolling and taps pass straight through to the underlying app. Overlays clear immediately on scroll and re-render `220ms` after pausing.
+- **Flexible Display Modes**
+  - **Top Dynamic-Island Capsule**: Compact top notification pill ideal for post detail pages, with an interactive **`🔍 Fact-Check`** action when suspected misinformation is detected.
+  - **Post-Anchored Badge / Translucent Collapse Mask**: Switch between inline badges, full collapse masks, or paused mode at any time.
+- **3-Tier Filter Funnel (Fast & Low Cost)**
+  1. **L1 Local Rules (0ms, Free)**: Instantly catches native promoted labels (`Promoted` / `广告` / `品牌合作`), crypto referral spam, private-chat diversion bait, and user-defined keywords.
+  2. **L2 Batched LLM Screening**: Batches up to 6 posts per call using **`gemini-3.5-flash-lite`** (or any OpenAI-compatible `/chat/completions` endpoint such as DeepSeek or Ollama) with strict JSON Schema output and `"store": false`.
+  3. **L3 Live Fact-Checking**: Tapping **`🔍 Fact-Check`** invokes **`gemini-helium` + Google Search Grounding** to verify claims against web sources and display citations inline.
+- **Local SQLite Hash Cache & Whitelist**: Caches all verdicts locally (including normal posts) for 0ms repeat hits, with one-tap false-positive whitelisting in the History tab.
+- **Built-in Simulator**: Preview capsules, badges, and collapse masks without opening third-party apps.
+- **BYOK (Bring Your Own Key)**: Zero backend servers. Your API key stays exclusively in app-private local storage.
 
 ---
 
-## 系统架构
+## Architecture
 
 ```mermaid
 flowchart LR
-    W["内置 AI 净化浏览器 (WebView + JS 注入)"] --> P["FilterPipeline"]
-    A["X / 小红书 原生界面 (可选)"] --> B["AccessibilityService (220ms 防抖)"] --> C["PlatformAdapter"] --> P
-    P --> D{"SQLite 哈希缓存"}
-    D -- 命中 --> H["DOM 折叠/角标 或 穿透悬浮层"]
-    D -- 未命中 --> E["L1 本地规则引擎"]
-    E -- 命中 --> H
-    E -- 未命中 --> F["L2 LLM 批量初筛 (gemini-3.5-flash-lite / OpenAI 兼容)"]
+    W["Built-in AI Clean Browser (WebView + JS Injection)"] --> P["FilterPipeline"]
+    A["Native X / RedNote App (Optional)"] --> B["AccessibilityService (220ms Debounce)"] --> C["PlatformAdapter"] --> P
+    P --> D{"SQLite Hash Cache"}
+    D -- Hit --> H["DOM Collapse/Badge or Pass-Through Overlay"]
+    D -- Miss --> E["L1 Local Rule Filter"]
+    E -- Hit --> H
+    E -- Miss --> F["L2 Batched LLM (gemini-3.5-flash-lite / OpenAI-Compatible)"]
     F --> D
     F --> H
-    H -- "点击 🔍 核查" --> G["L3 Google Search 联网核查 (gemini-helium)"]
+    H -- "Tap Fact-Check" --> G["L3 Google Search Grounding (gemini-helium)"]
     G --> H
 ```
 
 ---
 
-## 隐私与账号安全
+## Privacy & Account Safety
 
-- **不破解、不注入** 官方 X 或小红书客户端 APK。
-- **不劫持 HTTPS 流量（无 MITM / VPN）**，无证书校验或接口签名风控。
-- **不索要账号 Cookie 或密码**。
-- 使用 `TYPE_ACCESSIBILITY_OVERLAY`，**不需要**额外申请 `SYSTEM_ALERT_WINDOW` 悬浮窗权限。
-- 调用 Gemini Interactions API 时默认传 `"store": false`，不要求云端保留你的浏览文本。
+- **Never modifies, patches, or injects** official X or Xiaohongshu / RedNote APKs.
+- **No HTTPS MITM or VPN packet interception**, avoiding SSL pinning issues and account risk.
+- **No credential scraping** or third-party backend servers.
+- Uses `TYPE_ACCESSIBILITY_OVERLAY` when native mode is enabled — no separate `SYSTEM_ALERT_WINDOW` permission required.
+- Sends `"store": false` on Gemini Interactions API requests so feed text is not stored server-side.
 
 ---
 
-## 快速开始
+## Quick Start
 
-1. **直接下载 APK（推荐）**
-   - 前往 [GitHub Releases](https://github.com/jerryxyj/clearfeed/releases) 下载最新版 `ClearFeed-v0.1.0-debug.apk`（附带 `SHA256SUMS.txt` 校验文件），或自行从源码构建：
+1. **Download APK (Recommended)**
+   - Grab the latest `ClearFeed-v0.1.0-debug.apk` (with `SHA256SUMS.txt`) from [GitHub Releases](https://github.com/jerryxyj/clearfeed/releases), or build from source:
    ```bash
    ./gradlew assembleDebug
    ```
-   源码构建产物路径：`app/build/outputs/apk/debug/app-debug.apk`
-2. **安装到 Android 手机**（Android 9 / API 28+，纯图看图鉴广需 Android 11+）
+   Source build output: `app/build/outputs/apk/debug/app-debug.apk`
+2. **Install on Android** (Android 9 / API 28+; optional screenshot check requires Android 11+)
    ```bash
    adb install -r ClearFeed-v0.1.0-debug.apk
    ```
-3. **填写 API Key**
-   - 前往「设置」页面，选择 **Gemini API**（默认 `gemini-3.5-flash-lite` + `gemini-helium`）或 **OpenAI 兼容接口**（如 DeepSeek），填入 Key 后点击「测试 API 连接」。
-4. **开始净化浏览（免无障碍 · 推荐）**
-   - 在首页点击「刷 X (Twitter)」或「刷小红书」（或切到底部「浏览」Tab），登录账号后即可自动在页面内折叠/标注广告与疑似不实内容，支持顶部一键切换「折叠 / 角标 / 暂停」及「手机版 / PC版」UA。
-5. **可选：开启原生无障碍模式**
-   - 如设备允许开启无障碍权限，可在首页点击「开启无障碍」并在系统设置中启用「净流 AI」，在原生客户端内使用穿透式微悬浮层；也可先在「模拟」Tab 预览效果。
+3. **Configure Your API Key (BYOK)**
+   - Open the **Settings** tab, choose **Gemini API** (default `gemini-3.5-flash-lite` + `gemini-helium`) or an **OpenAI-compatible API** (e.g. DeepSeek), enter your key, and tap **Test API Connection**.
+4. **Browse with AI Filtering (No Accessibility Required)**
+   - On the Home tab, tap **X (Twitter)** or **Xiaohongshu** (or open the **Browser** tab), sign in, and ads/soft-ads will automatically collapse or display inline badges. Use the top bar to switch between **Mask / Badge / Pause**, **Mobile / PC** UA, or tap **`原App↗`** to open the current post in the official app to comment.
+5. **Optional: Native Accessibility Mode**
+   - If your device permits Accessibility services, enable **ClearFeed** in Android Accessibility settings for pass-through overlays inside the official native apps, or preview them in the **Simulator** tab.
 
 ---
 
-## 扩展新平台（贡献指南）
+## Extending to New Platforms (Contributing)
 
-只需实现 `io.github.clearfeed.parser.PlatformAdapter` 接口（纯 Kotlin `UiNode` 树解析，支持直接写 JVM 单元测试）：
+Implement `io.github.clearfeed.parser.PlatformAdapter` using pure-Kotlin `UiNode` trees (directly unit-testable on the JVM):
 
 ```kotlin
 interface PlatformAdapter {
@@ -93,13 +95,13 @@ interface PlatformAdapter {
 }
 ```
 
-欢迎提交 PR 适配 **知乎、微博、Threads、Reddit、B站动态** 等平台！
+Contributions for **Threads, Reddit, Zhihu, Weibo, Bilibili**, and other platforms are welcome!
 
 ---
 
-## 第三方开源依赖（Third-Party Notices）
+## Third-Party Notices
 
-本项目使用了以下开源库（均为 **Apache License 2.0**，与 MIT 兼容）：
+This project uses the following open-source libraries (all **Apache License 2.0**, compatible with MIT):
 
 - [AndroidX & Jetpack Compose](https://developer.android.com/jetpack/androidx) — Apache-2.0
 - [kotlinx.coroutines & kotlinx.serialization](https://github.com/Kotlin) — Apache-2.0
@@ -107,14 +109,14 @@ interface PlatformAdapter {
 
 ---
 
-## 免责声明（Disclaimer）
+## Disclaimer
 
-- 本项目为独立开源工具，与 **X Corp.**、**小红书 / RedNote**、**Google**、**OpenAI** 等公司无任何官方关联或背书。
-- 本项目不破解或修改任何官方客户端，不提供绕过平台访问控制的手段（例如评论等受平台限制的操作需通过 **`原App↗`** 在官方客户端内完成）。
-- 本项目采用 **BYOK（自带 API Key）** 模式，不含任何中间服务器；使用者需自行保管 API Key，并遵守对应平台与模型服务商的服务条款。
+- ClearFeed is an independent open-source project and is **not** affiliated with or endorsed by **X Corp.**, **Xiaohongshu / RedNote**, **Google**, or **OpenAI**.
+- It does not tamper with official apps or bypass platform access controls (platform-restricted actions such as commenting on RedNote web are handed off to the official app via **`原App↗`**).
+- ClearFeed operates strictly in **BYOK (Bring Your Own Key)** mode with no intermediary server. Users are responsible for securing their API keys and complying with all applicable platform and model-provider Terms of Service.
 
 ---
 
-## 许可证
+## License
 
 [MIT License](./LICENSE)
