@@ -106,6 +106,8 @@ class WebBridgeProtocolTest {
         assertTrue(enScript.contains("isZh: false"))
         assertTrue(enScript.contains("Not an Ad"))
         assertTrue(enScript.contains("Expand"))
+        assertTrue(enScript.contains(".cf-xhs-badge-overlay"))
+        assertTrue(enScript.contains(".cf-xhs-card-flagged"))
     }
 
     @Test

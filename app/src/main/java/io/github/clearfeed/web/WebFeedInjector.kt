@@ -56,16 +56,33 @@ object WebFeedInjector {
     style.id = 'clearfeed-styles';
     style.textContent = [
       '.cf-hidden-content { display: none !important; }',
+      '.cf-xhs-card-flagged { border-radius: 12px !important; box-sizing: border-box !important; }',
+      '.cf-xhs-soft-dim { opacity: 0.78 !important; transition: opacity 0.15s ease; }',
       '.cf-xhs-dimmed { opacity: 0.08 !important; filter: blur(6px) !important; pointer-events: none !important; }',
+      '.cf-xhs-badge-overlay {',
+      '  position: absolute; top: 8px; left: 8px; right: 8px; z-index: 25;',
+      '  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;',
+      '  gap: 6px; padding: 7px 10px; border-radius: 10px;',
+      '  background: rgba(16, 18, 24, 0.90);',
+      '  -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);',
+      '  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);',
+      '  border: 1px solid rgba(255, 152, 0, 0.65);',
+      '  color: #f9fafb; font-size: 12.5px; line-height: 1.35;',
+      '  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;',
+      '  box-sizing: border-box;',
+      '}',
       '.cf-xhs-mask-overlay {',
-      '  position: absolute; inset: 4px; z-index: 20;',
+      '  position: absolute; inset: 0; z-index: 25;',
       '  display: flex; flex-direction: column; align-items: center; justify-content: center;',
       '  text-align: center; gap: 8px; padding: 12px; border-radius: 12px;',
-      '  background: rgba(18, 20, 26, 0.90); border: 1px solid rgba(255,152,0,0.55);',
+      '  background: rgba(18, 20, 26, 0.90);',
+      '  -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px);',
+      '  border: 1px solid rgba(255,152,0,0.55);',
       '  color: #f3f4f6; font-size: 13px; line-height: 1.4;',
       '  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;',
       '  box-sizing: border-box;',
       '}',
+      '.cf-x-tweet-flagged { background: rgba(255, 152, 0, 0.06) !important; border-radius: 8px !important; }',
       '.cf-collapsed-bar {',
       '  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;',
       '  gap: 8px; margin: 6px 8px; padding: 10px 12px; border-radius: 12px;',
@@ -307,7 +324,7 @@ object WebFeedInjector {
   }
 
   function clearElementUI(el) {
-    var existing = el.querySelectorAll(':scope > .cf-collapsed-bar, :scope > .cf-badge-bar, :scope > .cf-xhs-mask-overlay, :scope > .cf-factcheck-box');
+    var existing = el.querySelectorAll(':scope > .cf-collapsed-bar, :scope > .cf-badge-bar, :scope > .cf-xhs-badge-overlay, :scope > .cf-xhs-mask-overlay, :scope > .cf-factcheck-box');
     for (var i = 0; i < existing.length; i++) {
       existing[i].remove();
     }
@@ -319,6 +336,14 @@ object WebFeedInjector {
     for (var k = 0; k < dimmed.length; k++) {
       dimmed[k].classList.remove('cf-xhs-dimmed');
     }
+    var softDimmed = el.querySelectorAll(':scope > .cf-xhs-soft-dim');
+    for (var s = 0; s < softDimmed.length; s++) {
+      softDimmed[s].classList.remove('cf-xhs-soft-dim');
+    }
+    el.classList.remove('cf-xhs-card-flagged', 'cf-x-tweet-flagged');
+    el.style.boxShadow = '';
+    el.style.borderLeft = '';
+    el.style.backgroundColor = '';
   }
 
   function renderElement(domId) {
@@ -334,26 +359,39 @@ object WebFeedInjector {
     var isCollapsed = (state.mode === 'MASK') && !state.expandedById[domId];
     var isXhsMasonryCard = isXhsHost() && el.getAttribute('data-cf-kind') === 'xhs-card';
 
-    if (isCollapsed) {
-      var children = el.children;
-      if (isXhsMasonryCard) {
-        if (getComputedStyle(el).position === 'static') {
-          el.style.position = 'relative';
-        }
-        for (var d = 0; d < children.length; d++) {
-          children[d].classList.add('cf-xhs-dimmed');
+    if (isXhsMasonryCard) {
+      if (getComputedStyle(el).position === 'static') {
+        el.style.position = 'relative';
+      }
+      el.classList.add('cf-xhs-card-flagged');
+      el.style.boxShadow = '0 0 0 2.5px ' + verdict.accentColor;
+
+      var xhsChildren = el.children;
+      if (isCollapsed) {
+        for (var d = 0; d < xhsChildren.length; d++) {
+          xhsChildren[d].classList.add('cf-xhs-dimmed');
         }
       } else {
-        for (var i = 0; i < children.length; i++) {
-          children[i].classList.add('cf-hidden-content');
+        for (var sd = 0; sd < xhsChildren.length; sd++) {
+          xhsChildren[sd].classList.add('cf-xhs-soft-dim');
         }
       }
+    } else if (isCollapsed) {
+      var children = el.children;
+      for (var i = 0; i < children.length; i++) {
+        children[i].classList.add('cf-hidden-content');
+      }
+    } else if (isXHost()) {
+      el.classList.add('cf-x-tweet-flagged');
+      el.style.borderLeft = '3px solid ' + verdict.accentColor;
     }
 
     var bar = document.createElement('div');
-    bar.className = (isCollapsed && isXhsMasonryCard)
-      ? 'cf-xhs-mask-overlay'
-      : (isCollapsed ? 'cf-collapsed-bar' : 'cf-badge-bar');
+    if (isXhsMasonryCard) {
+      bar.className = isCollapsed ? 'cf-xhs-mask-overlay' : 'cf-xhs-badge-overlay';
+    } else {
+      bar.className = isCollapsed ? 'cf-collapsed-bar' : 'cf-badge-bar';
+    }
     bar.style.borderColor = verdict.accentColor;
 
     var info = document.createElement('div');
