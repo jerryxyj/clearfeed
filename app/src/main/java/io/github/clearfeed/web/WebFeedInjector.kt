@@ -98,9 +98,19 @@ object WebFeedInjector {
       '.cf-xhs-soft-dim { opacity: 0.78 !important; transition: opacity 0.15s ease; }',
       '.cf-xhs-dimmed { opacity: 0.08 !important; filter: blur(6px) !important; pointer-events: none !important; }',
       '.cf-xhs-ghost-blur { filter: blur(14px) grayscale(95%) !important; opacity: 0.14 !important; pointer-events: none !important; transition: opacity 0.2s ease, filter 0.2s ease; }',
-      '[data-cf-ghost="1"] { position: relative !important; box-shadow: none !important; border: none !important; }',
-      '[data-cf-ghost="1"] > *:not(.cf-xhs-ghost-tap-shield):not(.cf-xhs-ghost-pill) { opacity: 0.10 !important; filter: blur(16px) grayscale(100%) !important; pointer-events: none !important; transition: opacity 0.2s ease, filter 0.2s ease; }',
-      '.cf-xhs-ghost-tap-shield { position: absolute; inset: 0; z-index: 25; background: transparent; cursor: pointer; border-radius: 12px; }',
+      '[data-cf-ghost="1"] { position: relative !important; box-shadow: none !important; border: 1px dashed rgba(128, 134, 148, 0.26) !important; background: rgba(128, 134, 148, 0.08) !important; border-radius: 12px !important; overflow: hidden !important; box-sizing: border-box !important; }',
+      '[data-cf-ghost="1"] > *:not(.cf-xhs-ghost-tap-shield):not(.cf-xhs-ghost-pill) { opacity: 0.16 !important; filter: blur(12px) grayscale(100%) !important; pointer-events: none !important; transition: opacity 0.2s ease, filter 0.2s ease; }',
+      '.cf-xhs-ghost-tap-shield {',
+      '  position: absolute; inset: 0; z-index: 25; cursor: pointer; border-radius: 12px;',
+      '  display: flex; flex-direction: column; align-items: center; justify-content: center;',
+      '  text-align: center; padding: 12px; gap: 4px; box-sizing: border-box;',
+      '  background: rgba(128, 134, 148, 0.06);',
+      '  -webkit-backdrop-filter: blur(2px); backdrop-filter: blur(2px);',
+      '}',
+      '.cf-xhs-ghost-label {',
+      '  color: rgba(110, 118, 132, 0.88); font-size: 11.5px; font-weight: 500; line-height: 1.35;',
+      '  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;',
+      '}',
       '.cf-xhs-ghost-pill {',
       '  position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 26;',
       '  display: flex; flex-wrap: wrap; align-items: center; justify-content: center;',
@@ -756,79 +766,102 @@ object WebFeedInjector {
     var isXhsMasonryCard = isXhsHost() && el.getAttribute('data-cf-kind') === 'xhs-card';
     var usesShadowHost = !!el.shadowRoot && !isXhsMasonryCard;
 
-    // Style 1: Zero-distraction STEALTH mode for ads / soft-ads / affiliate bait
+    // Style 1: Zero-distraction STEALTH mode
     var isXhsDetail = el.getAttribute('data-cf-kind') === 'xhs-detail';
-    if (isStealth && !isMisinfo) {
-      if (!state.expandedById[domId]) {
-        if (isXhsMasonryCard) {
-          if (getComputedStyle(el).position === 'static') {
-            el.style.position = 'relative';
-          }
-          el.setAttribute('data-cf-ghost', '1');
-          if (!state.ghostMenuById[domId]) {
-            var shield = document.createElement('div');
-            shield.className = 'cf-xhs-ghost-tap-shield';
-            shield.addEventListener('click', function(ev) {
-              ev.stopPropagation();
-              ev.preventDefault();
-              state.ghostMenuById[domId] = true;
-              renderElement(domId);
-            });
-            el.insertBefore(shield, el.firstChild);
-          } else {
-            var pill = document.createElement('div');
-            pill.className = 'cf-xhs-ghost-pill';
-
-            var expBtn = document.createElement('button');
-            expBtn.className = 'cf-btn';
-            expBtn.type = 'button';
-            expBtn.textContent = state.isZh ? '展开' : 'Expand';
-            expBtn.addEventListener('click', function(ev) {
-              ev.stopPropagation();
-              ev.preventDefault();
-              state.expandedById[domId] = true;
-              state.ghostMenuById[domId] = false;
-              renderElement(domId);
-            });
-            pill.appendChild(expBtn);
-
-            var okBtn = document.createElement('button');
-            okBtn.className = 'cf-btn';
-            okBtn.type = 'button';
-            okBtn.textContent = state.isZh ? '不是广告' : 'Not an Ad';
-            okBtn.addEventListener('click', function(ev) {
-              ev.stopPropagation();
-              ev.preventDefault();
-              state.whitelistedById[domId] = true;
-              state.ghostMenuById[domId] = false;
-              renderElement(domId);
-              if (window.ClearFeedBridge && window.ClearFeedBridge.whitelistPost) {
-                window.ClearFeedBridge.whitelistPost(verdict.postIdHash);
-              }
-            });
-            pill.appendChild(okBtn);
-
-            var hideBtn = document.createElement('button');
-            hideBtn.className = 'cf-btn';
-            hideBtn.type = 'button';
-            hideBtn.textContent = state.isZh ? '隐藏' : 'Hide';
-            hideBtn.addEventListener('click', function(ev) {
-              ev.stopPropagation();
-              ev.preventDefault();
-              state.ghostMenuById[domId] = false;
-              renderElement(domId);
-            });
-            pill.appendChild(hideBtn);
-
-            el.insertBefore(pill, el.firstChild);
-          }
-          return;
-        } else if (!isXhsDetail) {
-          el.setAttribute('data-cf-stealth-hidden', '1');
-          el.classList.add('cf-stealth-hidden');
-          return;
-        }
+    var hasFactCheck = !!state.factChecksById[domId];
+    if (isStealth && isXhsMasonryCard && !state.expandedById[domId] && !hasFactCheck) {
+      if (getComputedStyle(el).position === 'static') {
+        el.style.position = 'relative';
       }
+      el.setAttribute('data-cf-ghost', '1');
+      if (!state.ghostMenuById[domId]) {
+        var shield = document.createElement('div');
+        shield.className = 'cf-xhs-ghost-tap-shield';
+        var label = document.createElement('span');
+        label.className = 'cf-xhs-ghost-label';
+        label.textContent = isMisinfo
+          ? (state.isZh ? '疑似不实 · 轻触核查' : 'Suspected misinfo · Tap to verify')
+          : (state.isZh ? '已过滤 · 轻触查看' : 'Filtered · Tap to view');
+        shield.appendChild(label);
+        shield.addEventListener('click', function(ev) {
+          ev.stopPropagation();
+          ev.preventDefault();
+          state.ghostMenuById[domId] = true;
+          renderElement(domId);
+        });
+        el.insertBefore(shield, el.firstChild);
+      } else {
+        var pill = document.createElement('div');
+        pill.className = 'cf-xhs-ghost-pill';
+
+        if (verdict.allowFactCheck) {
+          var gFcBtn = document.createElement('button');
+          gFcBtn.className = 'cf-btn cf-btn-primary';
+          gFcBtn.type = 'button';
+          gFcBtn.textContent = state.isZh ? '🔍 核查' : '🔍 Verify';
+          gFcBtn.addEventListener('click', function(ev) {
+            ev.stopPropagation();
+            ev.preventDefault();
+            state.expandedById[domId] = true;
+            state.ghostMenuById[domId] = false;
+            var post = state.postsById[domId];
+            if (post && window.ClearFeedBridge && window.ClearFeedBridge.requestFactCheck) {
+              window.ClearFeedBridge.requestFactCheck(domId, JSON.stringify(post));
+            }
+          });
+          pill.appendChild(gFcBtn);
+        }
+
+        var expBtn = document.createElement('button');
+        expBtn.className = 'cf-btn';
+        expBtn.type = 'button';
+        expBtn.textContent = state.isZh ? '展开' : 'Expand';
+        expBtn.addEventListener('click', function(ev) {
+          ev.stopPropagation();
+          ev.preventDefault();
+          state.expandedById[domId] = true;
+          state.ghostMenuById[domId] = false;
+          renderElement(domId);
+        });
+        pill.appendChild(expBtn);
+
+        var okBtn = document.createElement('button');
+        okBtn.className = 'cf-btn';
+        okBtn.type = 'button';
+        okBtn.textContent = state.isZh ? '不是广告' : 'Not an Ad';
+        okBtn.addEventListener('click', function(ev) {
+          ev.stopPropagation();
+          ev.preventDefault();
+          state.whitelistedById[domId] = true;
+          state.ghostMenuById[domId] = false;
+          renderElement(domId);
+          if (window.ClearFeedBridge && window.ClearFeedBridge.whitelistPost) {
+            window.ClearFeedBridge.whitelistPost(verdict.postIdHash);
+          }
+        });
+        pill.appendChild(okBtn);
+
+        var hideBtn = document.createElement('button');
+        hideBtn.className = 'cf-btn';
+        hideBtn.type = 'button';
+        hideBtn.textContent = state.isZh ? '收起' : 'Hide';
+        hideBtn.addEventListener('click', function(ev) {
+          ev.stopPropagation();
+          ev.preventDefault();
+          state.ghostMenuById[domId] = false;
+          renderElement(domId);
+        });
+        pill.appendChild(hideBtn);
+
+        el.insertBefore(pill, el.firstChild);
+      }
+      return;
+    }
+
+    if (isStealth && !isMisinfo && !state.expandedById[domId] && !isXhsDetail) {
+      el.setAttribute('data-cf-stealth-hidden', '1');
+      el.classList.add('cf-stealth-hidden');
+      return;
     }
 
     var isCollapsed = (state.mode === 'MASK') && !state.expandedById[domId];
