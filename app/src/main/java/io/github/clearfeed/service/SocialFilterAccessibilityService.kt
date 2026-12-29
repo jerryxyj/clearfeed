@@ -8,9 +8,12 @@ import android.os.Build
 import android.view.Display
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import io.github.clearfeed.data.SettingsRepository
 import io.github.clearfeed.data.VerdictCacheDatabase
 import io.github.clearfeed.filter.FilterPipeline
+import io.github.clearfeed.model.AnchoredOverlayMode
 import io.github.clearfeed.model.AppSettings
 import io.github.clearfeed.model.ExtractedPost
 import io.github.clearfeed.model.FilterCategory
@@ -19,6 +22,7 @@ import io.github.clearfeed.model.ScreenContext
 import io.github.clearfeed.model.SocialPlatform
 import io.github.clearfeed.overlay.OverlayController
 import io.github.clearfeed.parser.AccessibilityNodeMapper
+import io.github.clearfeed.parser.GenericFeedPlatformAdapter
 import io.github.clearfeed.parser.PlatformAdapter
 import io.github.clearfeed.parser.SimulatorPlatformAdapter
 import io.github.clearfeed.parser.XPlatformAdapter
@@ -50,10 +54,11 @@ class SocialFilterAccessibilityService : AccessibilityService() {
         XPlatformAdapter(),
         XiaohongshuPlatformAdapter(),
         SimulatorPlatformAdapter()
-    )
+    ) + GenericFeedPlatformAdapter.defaultAdapters()
 
     private var activePackage: String = ""
     private var scanJob: Job? = null
+    private var lastScanFinishedAtMs: Long = 0L
     private val inFlightHashes = Collections.synchronizedSet(HashSet<String>())
     private var lastAutoSwipeTimeMs: Long = 0L
     private var lastTopCapsulePostHash: String = ""
@@ -71,6 +76,16 @@ class SocialFilterAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         event ?: return
         val pkg = event.packageName?.toString() ?: return
+
+        // Ignore accessibility noise caused by our own overlay views while monitoring another app
+        if (pkg == packageName &&
+            activePackage.isNotEmpty() &&
+            activePackage != packageName &&
+            event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+        ) {
+            return
+        }
+
         val settings = settingsRepo.getCurrent()
 
         val adapter = findEnabledAdapter(pkg, settings)
@@ -90,33 +105,74 @@ class SocialFilterAccessibilityService : AccessibilityService() {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
                 // Immediately hide anchored overlays while scrolling to eliminate ghosting/lag
                 overlayController.clearAnchoredOverlays()
-                scheduleDebouncedScan(adapter, pkg, settings)
+                scheduleScan(adapter, pkg, settings, forceReset = true)
             }
 
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
-                scheduleDebouncedScan(adapter, pkg, settings)
+                // Throttle instead of continuously canceling, so active feeds aren't starved
+                scheduleScan(adapter, pkg, settings, forceReset = false)
             }
         }
     }
 
-    private fun scheduleDebouncedScan(
+    private fun resolveTargetWindowRoot(pkg: String): AccessibilityNodeInfo? {
+        val activeRoot = rootInActiveWindow
+        if (activeRoot != null) {
+            val activePkg = activeRoot.packageName?.toString()
+            if (activePkg == null || activePkg == pkg) {
+                return activeRoot
+            }
+            @Suppress("DEPRECATION")
+            runCatching { activeRoot.recycle() }
+        }
+        val windowList = runCatching { windows }.getOrNull() ?: return null
+        for (window in windowList) {
+            if (window.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
+            val root = runCatching { window.root }.getOrNull() ?: continue
+            if (root.packageName?.toString() == pkg) {
+                return root
+            }
+            @Suppress("DEPRECATION")
+            runCatching { root.recycle() }
+        }
+        return null
+    }
+
+    private fun extractPostsForPackage(adapter: PlatformAdapter, pkg: String): Pair<List<ExtractedPost>, Int> {
+        val metrics = resources.displayMetrics
+        val rootInfo = resolveTargetWindowRoot(pkg) ?: return emptyList<ExtractedPost>() to metrics.heightPixels
+        val uiRoot = try {
+            AccessibilityNodeMapper.mapTree(rootInfo)
+        } finally {
+            @Suppress("DEPRECATION")
+            runCatching { rootInfo.recycle() }
+        } ?: return emptyList<ExtractedPost>() to metrics.heightPixels
+        val posts = adapter.extractVisiblePosts(uiRoot, metrics.widthPixels, metrics.heightPixels)
+        return posts to metrics.heightPixels
+    }
+
+    private fun scheduleScan(
         adapter: PlatformAdapter,
         pkg: String,
-        settings: AppSettings
+        settings: AppSettings,
+        forceReset: Boolean
     ) {
-        scanJob?.cancel()
+        if (!forceReset && scanJob?.isActive == true) {
+            return
+        }
+        if (forceReset) {
+            scanJob?.cancel()
+        }
+        val waitMs = if (forceReset) {
+            SCAN_DEBOUNCE_MS
+        } else {
+            val elapsed = System.currentTimeMillis() - lastScanFinishedAtMs
+            (MIN_CONTENT_SCAN_INTERVAL_MS - elapsed).coerceAtLeast(SCAN_DEBOUNCE_MS)
+        }
         scanJob = serviceScope.launch {
-            delay(SCAN_DEBOUNCE_MS)
-            val rootInfo = rootInActiveWindow ?: return@launch
-            val uiRoot = try {
-                AccessibilityNodeMapper.mapTree(rootInfo)
-            } finally {
-                @Suppress("DEPRECATION")
-                runCatching { rootInfo.recycle() }
-            } ?: return@launch
-
-            val metrics = resources.displayMetrics
-            val posts = adapter.extractVisiblePosts(uiRoot, metrics.widthPixels, metrics.heightPixels)
+            delay(waitMs)
+            val (posts, screenHeight) = extractPostsForPackage(adapter, pkg)
+            lastScanFinishedAtMs = System.currentTimeMillis()
             if (posts.isEmpty()) {
                 overlayController.clearAnchoredOverlays()
                 return@launch
@@ -127,7 +183,7 @@ class SocialFilterAccessibilityService : AccessibilityService() {
             if (activePackage != pkg) return@launch
 
             if (instantVerdicts.isNotEmpty()) {
-                renderOverlays(posts, instantVerdicts, settings, metrics.heightPixels)
+                renderOverlays(posts, instantVerdicts, settings, screenHeight)
             }
 
             // Stage 2: optional multimodal screenshot check for short-text Xiaohongshu notes
@@ -143,21 +199,28 @@ class SocialFilterAccessibilityService : AccessibilityService() {
                         inFlightHashes.add("mm:${it.postIdHash}")
                 }
                 if (shortImagePost != null) {
-                    captureAndClassifyImage(shortImagePost, pkg, settings, posts, instantVerdicts, metrics.heightPixels)
+                    captureAndClassifyImage(shortImagePost, pkg, settings, posts, instantVerdicts, screenHeight)
                 }
             }
 
-            // Stage 3: batched L2 LLM evaluation on uncached posts
+            // Stage 3: batched L2 LLM evaluation on uncached posts.
+            // IMPORTANT: Launch on serviceScope (NOT child of scanJob) so UI refreshes never cancel in-flight LLM calls!
             val toQuery = pendingForLlm.filter { inFlightHashes.add(it.postIdHash) }
             if (toQuery.isNotEmpty() && settings.hasActiveApiKey()) {
-                launch(Dispatchers.IO) {
+                serviceScope.launch(Dispatchers.IO) {
                     try {
                         val result = filterPipeline.evaluatePosts(toQuery, settings)
                         val merged = LinkedHashMap<String, FilterVerdict>(instantVerdicts)
                         merged.putAll(result.verdicts)
                         launch(Dispatchers.Main.immediate) {
-                            if (activePackage == pkg) {
-                                renderOverlays(posts, merged, settings, metrics.heightPixels)
+                            if (activePackage != pkg) return@launch
+                            val latestSettings = settingsRepo.getCurrent()
+                            val (latestPosts, latestHeight) = extractPostsForPackage(adapter, pkg)
+                            if (latestPosts.isNotEmpty()) {
+                                val (latestInstant, _) = filterPipeline.evaluateLocalAndCache(latestPosts, latestSettings)
+                                renderOverlays(latestPosts, latestInstant, latestSettings, latestHeight)
+                            } else {
+                                renderOverlays(posts, merged, latestSettings, screenHeight)
                             }
                         }
                     } finally {
@@ -191,8 +254,12 @@ class SocialFilterAccessibilityService : AccessibilityService() {
 
         if (topCandidate != null) {
             val (post, verdict) = topCandidate
-            if (post.postIdHash != lastTopCapsulePostHash ||
-                post.screenContext == ScreenContext.POST_DETAIL
+            val allowCapsule = settings.anchoredOverlayMode != AnchoredOverlayMode.STEALTH ||
+                verdict.category == FilterCategory.SUSPECTED_MISINFO
+            if (allowCapsule && (
+                    post.postIdHash != lastTopCapsulePostHash ||
+                        post.screenContext == ScreenContext.POST_DETAIL
+                    )
             ) {
                 lastTopCapsulePostHash = post.postIdHash
                 overlayController.showTopCapsule(
@@ -324,6 +391,7 @@ class SocialFilterAccessibilityService : AccessibilityService() {
 
     companion object {
         private const val SCAN_DEBOUNCE_MS = 220L
+        private const val MIN_CONTENT_SCAN_INTERVAL_MS = 450L
 
         private val _isServiceRunning = MutableStateFlow(false)
         val isServiceRunning: StateFlow<Boolean> = _isServiceRunning.asStateFlow()

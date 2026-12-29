@@ -89,9 +89,10 @@ class OverlayController(
             }
             container.addView(dotView)
 
+            val isZh = settings.appLanguage.isChinese()
             val confidencePct = (verdict.confidence * 100).roundToInt()
             val labelText = TextView(context).apply {
-                text = "${verdict.category.displayLabel} $confidencePct% · ${verdict.reason}"
+                text = "${verdict.category.localizedLabel(isZh)} $confidencePct% · ${verdict.reason}"
                 setTextColor(Color.WHITE)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                 maxLines = 1
@@ -108,7 +109,7 @@ class OverlayController(
                     ).apply {
                         marginStart = dp(10)
                     }
-                    text = "🔍 核查"
+                    text = if (isZh) "🔍 核查" else "🔍 Verify"
                     setTextColor(Color.WHITE)
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
                     typeface = Typeface.DEFAULT_BOLD
@@ -177,6 +178,7 @@ class OverlayController(
 
         runOnMain {
             clearAnchoredOverlaysInternal()
+            val isZh = settings.appLanguage.isChinese()
             val safeTop = dp(84)
             val safeBottom = (screenHeight - dp(72)).coerceAtLeast(safeTop + dp(60))
 
@@ -184,6 +186,8 @@ class OverlayController(
                 val clamped = post.bounds.clampVertical(safeTop, safeBottom)
                 if (clamped.height < dp(48) || clamped.width < dp(80)) continue
 
+                val isStealthMask = settings.anchoredOverlayMode == AnchoredOverlayMode.STEALTH &&
+                    verdict.category != FilterCategory.SUSPECTED_MISINFO
                 val effectiveMode = when (settings.anchoredOverlayMode) {
                     AnchoredOverlayMode.STEALTH -> {
                         if (verdict.category == FilterCategory.SUSPECTED_MISINFO) {
@@ -195,10 +199,11 @@ class OverlayController(
                     else -> settings.anchoredOverlayMode
                 }
 
-                val overlayView = when (effectiveMode) {
-                    AnchoredOverlayMode.BADGE -> buildAnchoredBadgeView(verdict)
-                    AnchoredOverlayMode.MASK -> buildAnchoredMaskView(verdict)
-                    AnchoredOverlayMode.STEALTH, AnchoredOverlayMode.OFF -> continue
+                val overlayView = when {
+                    isStealthMask -> buildAnchoredStealthMaskView(verdict, isZh)
+                    effectiveMode == AnchoredOverlayMode.BADGE -> buildAnchoredBadgeView(verdict, isZh)
+                    effectiveMode == AnchoredOverlayMode.MASK -> buildAnchoredMaskView(verdict, isZh)
+                    else -> continue
                 }
 
                 val params = when (effectiveMode) {
@@ -401,11 +406,11 @@ class OverlayController(
         )
     }
 
-    private fun buildAnchoredBadgeView(verdict: FilterVerdict): View {
+    private fun buildAnchoredBadgeView(verdict: FilterVerdict, isZh: Boolean): View {
         val accent = verdict.category.accentColorHex.toInt()
         val pct = (verdict.confidence * 100).roundToInt()
         return TextView(context).apply {
-            text = "${verdict.category.badgeEmoji} ${verdict.category.shortLabel} $pct%"
+            text = "${verdict.category.badgeEmoji} ${verdict.category.localizedShortLabel(isZh)} $pct%"
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
@@ -422,9 +427,59 @@ class OverlayController(
         }
     }
 
-    private fun buildAnchoredMaskView(verdict: FilterVerdict): View {
+    private fun buildAnchoredStealthMaskView(verdict: FilterVerdict, isZh: Boolean): View {
+        val shortLabel = verdict.category.localizedShortLabel(isZh)
+        return FrameLayout(context).apply {
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(0xEC1B1F27.toInt())
+                setStroke(dp(1), 0x44808694)
+            }
+            val column = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(dp(14), dp(8), dp(14), dp(8))
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            }
+            column.addView(
+                TextView(context).apply {
+                    text = if (isZh) "已过滤 · $shortLabel" else "Filtered · $shortLabel"
+                    setTextColor(0xFFD0D6E0.toInt())
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    typeface = Typeface.DEFAULT_BOLD
+                    gravity = Gravity.CENTER
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                }
+            )
+            val reasonText = verdict.reason.trim()
+            if (reasonText.isNotEmpty()) {
+                column.addView(
+                    TextView(context).apply {
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT
+                        ).apply { topMargin = dp(2) }
+                        text = reasonText
+                        setTextColor(0xFF9EA6B5.toInt())
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+                        gravity = Gravity.CENTER
+                        maxLines = 2
+                        ellipsize = TextUtils.TruncateAt.END
+                    }
+                )
+            }
+            addView(column)
+        }
+    }
+
+    private fun buildAnchoredMaskView(verdict: FilterVerdict, isZh: Boolean): View {
         val accent = verdict.category.accentColorHex.toInt()
         val pct = (verdict.confidence * 100).roundToInt()
+        val catLabel = verdict.category.localizedLabel(isZh)
         return FrameLayout(context).apply {
             background = GradientDrawable().apply {
                 cornerRadius = dp(12).toFloat()
@@ -442,7 +497,7 @@ class OverlayController(
             }
             column.addView(
                 TextView(context).apply {
-                    text = "🙈 已折叠${verdict.category.displayLabel} ($pct%)"
+                    text = if (isZh) "🙈 已折叠$catLabel ($pct%)" else "🙈 Collapsed $catLabel ($pct%)"
                     setTextColor(accent)
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                     typeface = Typeface.DEFAULT_BOLD
@@ -457,7 +512,7 @@ class OverlayController(
                         LinearLayout.LayoutParams.WRAP_CONTENT,
                         LinearLayout.LayoutParams.WRAP_CONTENT
                     ).apply { topMargin = dp(2) }
-                    text = "${verdict.reason} · 手指照常滑动略过"
+                    text = if (isZh) "${verdict.reason} · 手指照常滑动略过" else "${verdict.reason} · Scroll past naturally"
                     setTextColor(0xFFD0D6E0.toInt())
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
                     gravity = Gravity.CENTER

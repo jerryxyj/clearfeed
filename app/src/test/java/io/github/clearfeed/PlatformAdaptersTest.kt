@@ -4,6 +4,7 @@ import io.github.clearfeed.model.NodeBounds
 import io.github.clearfeed.model.ScreenContext
 import io.github.clearfeed.model.SocialPlatform
 import io.github.clearfeed.model.UiNode
+import io.github.clearfeed.parser.GenericFeedPlatformAdapter
 import io.github.clearfeed.parser.XPlatformAdapter
 import io.github.clearfeed.parser.XiaohongshuPlatformAdapter
 import org.junit.Assert.assertEquals
@@ -139,5 +140,120 @@ class PlatformAdaptersTest {
         assertTrue(posts[0].isImageHeavyShortText)
         assertEquals("薯条日记", posts[0].author)
         assertFalse(posts[0].content.contains("说点什么"))
+    }
+
+    @Test
+    fun xAdapter_preservesSingleCompositeContentDescAndNestedRows() {
+        val singleDescTweet = UiNode(
+            className = "android.view.View",
+            contentDesc = "Alice @alice_dev · 1h. Building a fast open-source feed cleaner for Android.",
+            bounds = NodeBounds(0, 300, 1080, 620)
+        )
+        val wrappedRoot = UiNode(
+            className = "android.widget.FrameLayout",
+            bounds = NodeBounds(0, 0, 1080, 2400),
+            children = listOf(
+                UiNode(
+                    className = "androidx.recyclerview.widget.RecyclerView",
+                    isScrollable = true,
+                    bounds = NodeBounds(0, 200, 1080, 2200),
+                    children = listOf(
+                        UiNode(
+                            className = "android.widget.FrameLayout",
+                            bounds = NodeBounds(0, 200, 1080, 2200),
+                            children = listOf(singleDescTweet)
+                        )
+                    )
+                )
+            )
+        )
+
+        val posts = XPlatformAdapter().extractVisiblePosts(wrappedRoot, 1080, 2400)
+        assertEquals(1, posts.size)
+        assertEquals("@alice_dev", posts[0].author)
+        assertTrue(posts[0].content.contains("Building a fast open-source feed cleaner"))
+    }
+
+    @Test
+    fun xhsAdapter_extractsNonClickableListChildAndSingleWaterfallCard() {
+        val recycler = UiNode(
+            className = "androidx.recyclerview.widget.RecyclerView",
+            isScrollable = true,
+            bounds = NodeBounds(0, 220, 1080, 2200),
+            children = listOf(
+                UiNode(
+                    className = "android.widget.FrameLayout",
+                    isClickable = false,
+                    bounds = NodeBounds(16, 260, 524, 980),
+                    children = listOf(
+                        UiNode(text = "超好用的周末露营装备分享清单", bounds = NodeBounds(24, 780, 510, 880)),
+                        UiNode(text = "露营阿凯", bounds = NodeBounds(24, 900, 220, 940))
+                    )
+                )
+            )
+        )
+        val root = UiNode(bounds = NodeBounds(0, 0, 1080, 2400), children = listOf(recycler))
+
+        val posts = XiaohongshuPlatformAdapter().extractVisiblePosts(root, 1080, 2400)
+        assertEquals(1, posts.size)
+        assertEquals(ScreenContext.WATERFALL_GRID, posts[0].screenContext)
+        assertEquals("露营阿凯", posts[0].author)
+    }
+
+    @Test
+    fun genericFeedAdapter_extractsRedditAndZhihuPosts() {
+        val defaults = GenericFeedPlatformAdapter.defaultAdapters()
+        val redditAdapter = defaults.first { it.platform == SocialPlatform.REDDIT }
+        val zhihuAdapter = defaults.first { it.platform == SocialPlatform.ZHIHU }
+
+        val redditRoot = UiNode(
+            bounds = NodeBounds(0, 0, 1080, 2400),
+            children = listOf(
+                UiNode(
+                    className = "androidx.recyclerview.widget.RecyclerView",
+                    isScrollable = true,
+                    bounds = NodeBounds(0, 200, 1080, 2200),
+                    children = listOf(
+                        UiNode(
+                            bounds = NodeBounds(0, 280, 1080, 740),
+                            children = listOf(
+                                UiNode(text = "u/cloud_vendor", bounds = NodeBounds(32, 300, 320, 340)),
+                                UiNode(text = "Promoted", bounds = NodeBounds(340, 300, 500, 340)),
+                                UiNode(text = "Scale your cluster in 1 click today.", bounds = NodeBounds(32, 380, 1020, 500))
+                            )
+                        )
+                    )
+                )
+            )
+        )
+        val redditPosts = redditAdapter.extractVisiblePosts(redditRoot, 1080, 2400)
+        assertEquals(1, redditPosts.size)
+        assertEquals("u/cloud_vendor", redditPosts[0].author)
+        assertTrue(redditPosts[0].hasNativeAdMarker)
+
+        val zhihuRoot = UiNode(
+            bounds = NodeBounds(0, 0, 1080, 2400),
+            children = listOf(
+                UiNode(
+                    className = "androidx.recyclerview.widget.RecyclerView",
+                    isScrollable = true,
+                    bounds = NodeBounds(0, 200, 1080, 2200),
+                    children = listOf(
+                        UiNode(
+                            bounds = NodeBounds(0, 280, 1080, 740),
+                            children = listOf(
+                                UiNode(text = "如何评价 2026 年的开源桌面工具？", bounds = NodeBounds(32, 300, 1020, 360)),
+                                UiNode(text = "盐选推荐", bounds = NodeBounds(32, 380, 220, 420)),
+                                UiNode(text = "分享几个实测高效且免费的工具。", bounds = NodeBounds(32, 440, 1020, 560))
+                            )
+                        )
+                    )
+                )
+            )
+        )
+        val zhihuPosts = zhihuAdapter.extractVisiblePosts(zhihuRoot, 1080, 2400)
+        assertEquals(1, zhihuPosts.size)
+        assertEquals(SocialPlatform.ZHIHU, zhihuPosts[0].platform)
+        assertTrue(zhihuPosts[0].hasNativeAdMarker)
     }
 }

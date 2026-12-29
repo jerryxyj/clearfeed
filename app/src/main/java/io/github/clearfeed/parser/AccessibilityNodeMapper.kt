@@ -6,8 +6,9 @@ import io.github.clearfeed.model.NodeBounds
 import io.github.clearfeed.model.UiNode
 
 object AccessibilityNodeMapper {
-    private const val MAX_DEPTH = 18
-    private const val MAX_NODES = 450
+    private const val MAX_DEPTH = 28
+    private const val MAX_NODES = 1400
+    private const val MAX_CHILDREN_PER_NODE = 64
 
     fun mapTree(root: AccessibilityNodeInfo?): UiNode? {
         root ?: return null
@@ -20,15 +21,20 @@ object AccessibilityNodeMapper {
         depth: Int,
         counter: NodeCounter
     ): UiNode? {
-        if (depth > MAX_DEPTH || !counter.tryConsume()) return null
+        if (depth > MAX_DEPTH) return null
 
         val rect = Rect()
         node.getBoundsInScreen(rect)
+        if (depth > 0 && (rect.right <= rect.left || rect.bottom <= rect.top)) {
+            return null
+        }
+        if (!counter.tryConsume()) return null
         val bounds = NodeBounds(rect.left, rect.top, rect.right, rect.bottom)
 
         val children = if (depth < MAX_DEPTH && node.childCount > 0) {
-            val list = ArrayList<UiNode>(node.childCount.coerceAtMost(32))
-            for (i in 0 until node.childCount) {
+            val list = ArrayList<UiNode>(node.childCount.coerceAtMost(MAX_CHILDREN_PER_NODE))
+            val childLimit = node.childCount.coerceAtMost(MAX_CHILDREN_PER_NODE)
+            for (i in 0 until childLimit) {
                 val childInfo = node.getChild(i) ?: continue
                 try {
                     mapNode(childInfo, depth + 1, counter)?.let(list::add)

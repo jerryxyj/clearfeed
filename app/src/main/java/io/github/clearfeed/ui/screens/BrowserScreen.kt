@@ -355,6 +355,8 @@ class ClearFeedBrowserState(
         if (!desktopMode) return
         val isXhsAuth = WebUrlPolicy.detectPlatform(url) == SocialPlatform.XIAOHONGSHU &&
             WebUrlPolicy.isAuthPage(url)
+        val envScript = WebFeedInjector.buildDesktopEnvAlignmentScript()
+        view?.evaluateJavascript(envScript, null)
         val script = WebFeedInjector.buildViewportOverrideScript(
             forceWideDesktop = wideDesktopViewport || isXhsAuth
         )
@@ -397,8 +399,9 @@ class ClearFeedBrowserState(
         if (!desktopMode) {
             applyViewportMode(true)
         }
-        currentUrl = WebUrlPolicy.REDNOTE_LOGIN_URL
-        webView.loadUrl(WebUrlPolicy.REDNOTE_LOGIN_URL)
+        val loginUrl = WebUrlPolicy.xiaohongshuLoginUrlFor(currentUrl)
+        currentUrl = loginUrl
+        webView.loadUrl(loginUrl)
     }
 
     fun toggleWideDesktopViewport() {

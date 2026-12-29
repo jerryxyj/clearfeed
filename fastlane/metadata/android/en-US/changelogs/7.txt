@@ -1,0 +1,2 @@
+- Mitigated RedNote/Xiaohongshu security restrictions: stopped out-of-band OkHttp image scraping on Xiaohongshu, tightened image-ad threshold (<=12 chars), matched Chrome version in Desktop UA, kept same-domain login, paused scans on captcha/verify views, and removed 2.5s polling.
+- Fixed native Accessibility mode so UI refreshes never cancel in-flight LLM calls; switched to throttled scans, raised node limits, added Reddit/Threads/Bluesky/Zhihu adapters, and calm Stealth overlays.

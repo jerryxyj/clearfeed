@@ -26,11 +26,33 @@ class XPlatformAdapter : PlatformAdapter {
         val clampBottom = (screenHeight * 0.89f).toInt()
 
         val container = findMainFeedContainer(root, screenHeight) ?: root
-        val candidateRows = container.children.filter { child ->
-            child.bounds.width >= (screenWidth * 0.75f).toInt() &&
+        val minRowWidth = (screenWidth * 0.75f).toInt()
+        val maxFallbackRowHeight = (screenHeight * 0.82f).toInt()
+        var candidateRows = container.children.filter { child ->
+            child.bounds.width >= minRowWidth &&
                 child.bounds.height >= 100 &&
                 child.bounds.bottom > feedTop &&
                 child.bounds.top < feedBottom
+        }
+        if (candidateRows.isEmpty()) {
+            val wideNodes = NodeTextUtils.findNodes(container) { node ->
+                node !== container &&
+                    node.bounds.width >= minRowWidth &&
+                    node.bounds.height in 90..maxFallbackRowHeight &&
+                    node.bounds.bottom > feedTop &&
+                    node.bounds.top < feedBottom &&
+                    (node.text.isNotBlank() || node.contentDesc.isNotBlank() || node.children.isNotEmpty())
+            }
+            candidateRows = wideNodes.filter { candidate ->
+                wideNodes.none { other ->
+                    other !== candidate &&
+                        other.bounds.left <= candidate.bounds.left &&
+                        other.bounds.top <= candidate.bounds.top &&
+                        other.bounds.right >= candidate.bounds.right &&
+                        other.bounds.bottom >= candidate.bounds.bottom &&
+                        (other.bounds.width.toLong() * other.bounds.height) > (candidate.bounds.width.toLong() * candidate.bounds.height)
+                }
+            }
         }
 
         val posts = ArrayList<ExtractedPost>()
@@ -49,11 +71,18 @@ class XPlatformAdapter : PlatformAdapter {
             }
             if (filtered.isEmpty() && !hasNativeAdMarker) continue
 
-            val author = extractAuthor(filtered)
-            val bodyParts = filtered.filter { seg ->
-                seg != author &&
-                    !HANDLE_ONLY_REGEX.matches(seg) &&
-                    !RELATIVE_TIME_REGEX.matches(seg)
+            val author: String
+            val bodyParts: List<String>
+            if (filtered.size == 1) {
+                author = INLINE_HANDLE_REGEX.find(filtered[0])?.value ?: "X 用户"
+                bodyParts = filtered
+            } else {
+                author = extractAuthor(filtered)
+                bodyParts = filtered.filter { seg ->
+                    seg != author &&
+                        !HANDLE_ONLY_REGEX.matches(seg) &&
+                        !RELATIVE_TIME_REGEX.matches(seg)
+                }
             }
 
             // Avoid duplicating a composite contentDesc line that already contains individual child texts.
@@ -156,6 +185,7 @@ class XPlatformAdapter : PlatformAdapter {
         private val METRIC_ONLY_REGEX = Regex("^[\\d.,]+\\s*[kmbw万亿]?$")
         private val ACTION_WITH_COUNT_REGEX = Regex("^(reply|repost|like|bookmark|views?|回复|转帖|喜欢|收藏)\\s*\\d.*$")
         private val HANDLE_ONLY_REGEX = Regex("^@[a-zA-Z0-9_]{1,30}$")
+        private val INLINE_HANDLE_REGEX = Regex("@[a-zA-Z0-9_]{1,30}")
         private val RELATIVE_TIME_REGEX = Regex("^(·\\s*)?\\d+\\s*(s|m|h|d|w|秒|分钟|小时|天|周)(前)?$", RegexOption.IGNORE_CASE)
     }
 }

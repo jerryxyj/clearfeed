@@ -65,7 +65,16 @@ data class ExternalAppLaunchPlan(
 object WebUrlPolicy {
     const val X_URL = "https://x.com/home"
     const val XHS_URL = "https://www.xiaohongshu.com/explore"
+    const val XHS_LOGIN_URL = "https://www.xiaohongshu.com/login?redirectPath=https%3A%2F%2Fwww.xiaohongshu.com%2Fexplore"
     const val REDNOTE_LOGIN_URL = "https://www.rednote.com/login?redirectPath=https%3A%2F%2Fwww.rednote.com%2Fexplore"
+
+    fun xiaohongshuLoginUrlFor(currentUrl: String?): String {
+        return if (currentUrl.orEmpty().lowercase().contains("rednote.com")) {
+            REDNOTE_LOGIN_URL
+        } else {
+            XHS_LOGIN_URL
+        }
+    }
     const val REDDIT_URL = "https://www.reddit.com/"
     const val THREADS_URL = "https://www.threads.net/"
     const val BLUESKY_URL = "https://bsky.app/"
@@ -91,8 +100,7 @@ object WebUrlPolicy {
         SocialPlatform.SIMULATOR -> "clearfeed.local"
     }
 
-    private const val DESKTOP_CHROME_UA =
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    private val CHROME_VERSION_REGEX = Regex("Chrome/([0-9.]+)")
 
     private val ALLOWED_SCHEMES = setOf("http", "https", "about", "blob", "data", "javascript")
     private val AUTH_PATH_KEYWORDS = listOf(
@@ -108,7 +116,11 @@ object WebUrlPolicy {
         "accounts.google.com",
         "appleid.apple.com",
         "passport.",
-        "captcha"
+        "captcha",
+        "/verify",
+        "website-login",
+        "sec-verify",
+        "security"
     )
 
     fun shouldBlockNavigation(url: String?): Boolean {
@@ -247,7 +259,10 @@ object WebUrlPolicy {
     }
 
     fun sanitizeUserAgent(defaultUa: String, desktopMode: Boolean): String {
-        if (desktopMode) return DESKTOP_CHROME_UA
+        if (desktopMode) {
+            val chromeVer = CHROME_VERSION_REGEX.find(defaultUa)?.groupValues?.getOrNull(1) ?: "131.0.0.0"
+            return "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$chromeVer Safari/537.36"
+        }
         return defaultUa
             .replace("; wv", "")
             .replace("Version/4.0 ", "")
@@ -313,7 +328,7 @@ object WebBridgeProtocol {
                 bounds = NodeBounds(0, 0, 0, 0),
                 hasNativeAdMarker = item.hasNativeAdMarker,
                 nativeAdHint = item.nativeAdHint,
-                isImageHeavyShortText = cleanImageUrl != null && content.length <= 45,
+                isImageHeavyShortText = cleanImageUrl != null && content.length <= 12,
                 imageUrl = cleanImageUrl
             )
         }

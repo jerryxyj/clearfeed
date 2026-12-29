@@ -396,4 +396,42 @@ class WebBridgeProtocolTest {
         assertTrue(parsed[2].second.isImageHeavyShortText)
         assertEquals(null, WebUrlPolicy.sanitizeImageUrl("data:image/png;base64,abc"))
     }
+
+    @Test
+    fun riskControlMitigation_domainLoginUaMatchShortCaptionAndNoPolling() {
+        assertEquals(
+            WebUrlPolicy.XHS_LOGIN_URL,
+            WebUrlPolicy.xiaohongshuLoginUrlFor("https://www.xiaohongshu.com/explore")
+        )
+        assertEquals(
+            WebUrlPolicy.REDNOTE_LOGIN_URL,
+            WebUrlPolicy.xiaohongshuLoginUrlFor("https://www.rednote.com/explore")
+        )
+        assertTrue(WebUrlPolicy.isAuthPage("https://www.xiaohongshu.com/website-login/captcha"))
+        assertTrue(WebUrlPolicy.isAuthPage("https://example.com/verify/step"))
+
+        val mobileUa134 =
+            "Mozilla/5.0 (Linux; Android 15; Pixel 9; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/134.0.6998.135 Mobile Safari/537.36"
+        val desktop134 = WebUrlPolicy.sanitizeUserAgent(mobileUa134, desktopMode = true)
+        assertTrue(desktop134.contains("Chrome/134.0.6998.135"))
+        assertTrue(desktop134.contains("Macintosh"))
+
+        val shortCaptionBatch = """
+            [
+              {"domId":"s1","platform":"X","author":"@a","content":"这是一个二十字左右的普通小红书标题示例","imageUrl":"https://pbs.twimg.com/media/s1.jpg"},
+              {"domId":"s2","platform":"X","author":"@b","content":"好物分享","imageUrl":"https://pbs.twimg.com/media/s2.jpg"}
+            ]
+        """.trimIndent()
+        val parsed = WebBridgeProtocol.parseIncomingBatch(shortCaptionBatch, "https://x.com/home")
+        assertFalse(parsed[0].second.isImageHeavyShortText)
+        assertTrue(parsed[1].second.isImageHeavyShortText)
+
+        val script = WebFeedInjector.buildBootstrapScript("STEALTH", true, isZh = true)
+        assertFalse(script.contains("setInterval("))
+        assertTrue(script.contains("isAuthOrCaptchaView"))
+
+        val envScript = WebFeedInjector.buildDesktopEnvAlignmentScript()
+        assertTrue(envScript.contains("MacIntel"))
+        assertTrue(envScript.contains("webdriver"))
+    }
 }
