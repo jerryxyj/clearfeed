@@ -17,19 +17,26 @@ class WebImageFetcher(
     suspend fun fetchThumbnailJpeg(
         imageUrl: String,
         refererUrl: String? = null,
-        userAgent: String? = null
+        userAgent: String? = null,
+        cookie: String? = null
     ): ByteArray? = withContext(Dispatchers.IO) {
         val safeUrl = WebUrlPolicy.sanitizeImageUrl(imageUrl) ?: return@withContext null
 
         runCatching {
             val requestBuilder = Request.Builder()
                 .url(safeUrl)
+                .header("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
+                .header("Sec-Fetch-Dest", "image")
+                .header("Sec-Fetch-Mode", "no-cors")
                 .get()
             if (!refererUrl.isNullOrBlank()) {
                 requestBuilder.header("Referer", refererUrl)
             }
             if (!userAgent.isNullOrBlank()) {
                 requestBuilder.header("User-Agent", userAgent)
+            }
+            if (!cookie.isNullOrBlank()) {
+                requestBuilder.header("Cookie", cookie)
             }
 
             val rawBytes = httpClient.newCall(requestBuilder.build()).execute().use { response ->

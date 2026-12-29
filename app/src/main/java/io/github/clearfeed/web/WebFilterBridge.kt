@@ -1,6 +1,7 @@
 package io.github.clearfeed.web
 
 import android.util.Log
+import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import io.github.clearfeed.data.SettingsRepository
@@ -9,6 +10,7 @@ import io.github.clearfeed.filter.FilterPipeline
 import io.github.clearfeed.model.AnchoredOverlayMode
 import io.github.clearfeed.model.FilterVerdict
 import io.github.clearfeed.model.LlmProvider
+import io.github.clearfeed.model.SocialPlatform
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -77,8 +79,11 @@ class WebFilterBridge(
 
                     val canUseVision = settings.enableBrowserVision && settings.llmProvider == LlmProvider.GEMINI
                     val visionCandidates = if (canUseVision) {
-                        pendingForLlm.filter { it.isImageHeavyShortText && !it.imageUrl.isNullOrBlank() }
-                            .take(MAX_VISION_PER_BATCH)
+                        pendingForLlm.filter {
+                            it.platform != SocialPlatform.XIAOHONGSHU &&
+                                it.isImageHeavyShortText &&
+                                !it.imageUrl.isNullOrBlank()
+                        }.take(MAX_VISION_PER_BATCH)
                     } else {
                         emptyList()
                     }
@@ -91,7 +96,10 @@ class WebFilterBridge(
                             visionCandidates.map { post ->
                                 async {
                                     val jpeg = post.imageUrl?.let { imgUrl ->
-                                        imageFetcher.fetchThumbnailJpeg(imgUrl, pageUrl, ua)
+                                        val cookie = runCatching {
+                                            CookieManager.getInstance()?.getCookie(imgUrl)
+                                        }.getOrNull()
+                                        imageFetcher.fetchThumbnailJpeg(imgUrl, pageUrl, ua, cookie)
                                     }
                                     if (jpeg == null) {
                                         post to null

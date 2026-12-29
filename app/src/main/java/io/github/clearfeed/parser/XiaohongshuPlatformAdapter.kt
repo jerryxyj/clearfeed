@@ -11,7 +11,9 @@ class XiaohongshuPlatformAdapter : PlatformAdapter {
     override val platform: SocialPlatform = SocialPlatform.XIAOHONGSHU
     override val packageNames: Set<String> = setOf(
         "com.xingin.xhs",
-        "com.xingin.xhs.hos"
+        "com.xingin.xhs.hos",
+        "com.xingin.xhs_hos",
+        "com.xingin.xhs.international"
     )
 
     override fun extractVisiblePosts(
@@ -22,7 +24,7 @@ class XiaohongshuPlatformAdapter : PlatformAdapter {
         if (screenWidth <= 0 || screenHeight <= 0) return emptyList()
 
         val waterfallPosts = extractWaterfallCards(root, screenWidth, screenHeight)
-        if (waterfallPosts.size >= 2) {
+        if (waterfallPosts.isNotEmpty()) {
             return waterfallPosts
         }
         return extractPostDetail(root, screenWidth, screenHeight)
@@ -39,13 +41,22 @@ class XiaohongshuPlatformAdapter : PlatformAdapter {
         val clampTop = (screenHeight * 0.09f).toInt()
         val clampBottom = (screenHeight * 0.89f).toInt()
 
-        val cardCandidates = NodeTextUtils.findNodes(root) { node ->
-            node.isClickable &&
-                node.bounds.width in minCardWidth..maxCardWidth &&
+        val cardCandidates = ArrayList<UiNode>()
+        fun collectCandidates(node: UiNode, parentIsList: Boolean) {
+            val isHalfWidthCard = node.bounds.width in minCardWidth..maxCardWidth &&
                 node.bounds.height >= minCardHeight &&
                 node.bounds.bottom > clampTop &&
                 node.bounds.top < clampBottom
+            if (isHalfWidthCard && (node.isClickable || parentIsList)) {
+                cardCandidates.add(node)
+            }
+            val cls = node.className.lowercase()
+            val thisIsList = node.isScrollable || cls.contains("recyclerview") || cls.contains("listview")
+            for (child in node.children) {
+                collectCandidates(child, thisIsList)
+            }
         }
+        collectCandidates(root, parentIsList = false)
 
         // Keep outer-most cards to avoid matching nested clickable subviews inside the same card.
         val outerCards = cardCandidates.filter { candidate ->

@@ -50,6 +50,30 @@ object WebFeedInjector {
         }
     }
 
+    fun buildDesktopEnvAlignmentScript(): String {
+        return """
+(function() {
+  try {
+    var plat = (navigator.platform || '');
+    if (plat.indexOf('Linux') === 0) {
+      Object.defineProperty(navigator, 'platform', {
+        get: function() { return 'MacIntel'; },
+        configurable: true
+      });
+    }
+  } catch (e) {}
+  try {
+    if (navigator.webdriver) {
+      Object.defineProperty(navigator, 'webdriver', {
+        get: function() { return false; },
+        configurable: true
+      });
+    }
+  } catch (e) {}
+})();
+        """.trimIndent()
+    }
+
     fun buildBootstrapScript(
         displayMode: String,
         enableFiltering: Boolean,
@@ -679,8 +703,17 @@ object WebFeedInjector {
     return results;
   }
 
+  function isAuthOrCaptchaView() {
+    var href = (location.href || '').toLowerCase();
+    if (/(\/login|\/signin|\/signup|\/register|captcha|\/verify|website-login|sec-verify)/.test(href)) {
+      return true;
+    }
+    return !!document.querySelector('[class*="captcha"], [id*="captcha"], iframe[src*="captcha"]');
+  }
+
   function scanAndSubmit() {
     if (!state.enabled || state.mode === 'OFF') return;
+    if (isAuthOrCaptchaView()) return;
     if (!window.ClearFeedBridge || !window.ClearFeedBridge.submitBatch) return;
 
     var batch = [];
@@ -842,6 +875,7 @@ object WebFeedInjector {
 
   function applyCachedVerdictsFast() {
     if (!state.enabled || state.mode === 'OFF' || state.isRendering) return;
+    if (isAuthOrCaptchaView()) return;
     if (state.verdictKeyOrder.length === 0) return;
 
     if (isXhsHost()) {
@@ -1389,9 +1423,9 @@ object WebFeedInjector {
 
   document.addEventListener('scroll', onScrollFast, { passive: true, capture: true });
 
-  setInterval(function() {
-    if (!document.hidden) scanAndSubmit();
-  }, 2500);
+  setTimeout(function() {
+    if (!document.hidden) scheduleScan(200);
+  }, 1600);
 
   scheduleScan(500);
 })();
