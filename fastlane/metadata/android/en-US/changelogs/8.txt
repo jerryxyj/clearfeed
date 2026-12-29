@@ -1,0 +1,3 @@
+- Fixed Accessibility overlays disappearing instantly after appearing (self-overlay window events and SystemUI/keyboard noise no longer clear active overlays).
+- Fixed overlays vanishing during scrolling: anchored overlays now glide smoothly in place via updateViewLayout with a 0ms content-fallback memory cache.
+- Added transient empty-frame debouncing so layout hiccups never flicker overlays off.
