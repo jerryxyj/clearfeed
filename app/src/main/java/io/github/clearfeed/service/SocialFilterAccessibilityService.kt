@@ -13,6 +13,7 @@ import android.view.accessibility.AccessibilityWindowInfo
 import io.github.clearfeed.data.SettingsRepository
 import io.github.clearfeed.data.VerdictCacheDatabase
 import io.github.clearfeed.filter.FilterPipeline
+import io.github.clearfeed.filter.LocalRuleFilter
 import io.github.clearfeed.model.AnchoredOverlayMode
 import io.github.clearfeed.model.AppSettings
 import io.github.clearfeed.model.ExtractedPost
@@ -58,10 +59,21 @@ class SocialFilterAccessibilityService : AccessibilityService() {
 
     private var activePackage: String = ""
     private var scanJob: Job? = null
+    private var scrollTrackJob: Job? = null
     private var lastScanFinishedAtMs: Long = 0L
+    private var lastScrollTrackAtMs: Long = 0L
+    private var consecutiveEmptyExtractions: Int = 0
+    private val memoryCache = VerdictMemoryCache()
+    private val localRuleFilter = LocalRuleFilter()
     private val inFlightHashes = Collections.synchronizedSet(HashSet<String>())
     private var lastAutoSwipeTimeMs: Long = 0L
     private var lastTopCapsulePostHash: String = ""
+
+    private data class ExtractionResult(
+        val posts: List<ExtractedPost>,
+        val screenHeight: Int,
+        val windowAvailable: Boolean
+    )
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -76,43 +88,87 @@ class SocialFilterAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         event ?: return
         val pkg = event.packageName?.toString() ?: return
-
-        // Ignore accessibility noise caused by our own overlay views while monitoring another app
-        if (pkg == packageName &&
-            activePackage.isNotEmpty() &&
-            activePackage != packageName &&
-            event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
-        ) {
-            return
-        }
-
         val settings = settingsRepo.getCurrent()
-
         val adapter = findEnabledAdapter(pkg, settings)
-        if (adapter == null) {
-            if (activePackage != pkg) {
-                activePackage = pkg
+        val isEventPkgMonitored = adapter != null
+        val isWindowStateChanged = event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+
+        val foregroundAppPkg = if (pkg == packageName || !isEventPkgMonitored || pkg != activePackage) {
+            detectForegroundAppPackage()
+        } else {
+            activePackage
+        }
+
+        val decision = AccessibilityPackagePolicy.decidePackageAction(
+            eventPkg = pkg,
+            selfPkg = packageName,
+            activeMonitoredPkg = activePackage,
+            foregroundAppPkg = foregroundAppPkg,
+            isEventPkgMonitored = isEventPkgMonitored,
+            isWindowStateChanged = isWindowStateChanged
+        )
+
+        when (decision) {
+            PackageEventDecision.IGNORE_NOISE -> return
+
+            PackageEventDecision.CLEAR_ON_APP_EXIT -> {
+                activePackage = ""
                 scanJob?.cancel()
+                scrollTrackJob?.cancel()
+                consecutiveEmptyExtractions = 0
                 overlayController.clearAll()
+                return
             }
-            return
+
+            PackageEventDecision.PROCESS_TARGET -> {
+                val targetAdapter = adapter ?: return
+                if (activePackage != pkg) {
+                    activePackage = pkg
+                    consecutiveEmptyExtractions = 0
+                    overlayController.clearAnchoredOverlays()
+                }
+
+                when (event.eventType) {
+                    AccessibilityEvent.TYPE_VIEW_SCROLLED -> {
+                        // Keep overlays attached and glide them smoothly in place while scrolling
+                        scheduleLiveScrollTrack(targetAdapter, pkg, settings)
+                        scheduleScan(targetAdapter, pkg, settings, forceReset = true)
+                    }
+
+                    AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
+                        scheduleScan(targetAdapter, pkg, settings, forceReset = true)
+                    }
+
+                    AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
+                        // Throttle instead of continuously canceling, so active feeds aren't starved
+                        scheduleScan(targetAdapter, pkg, settings, forceReset = false)
+                    }
+                }
+            }
         }
+    }
 
-        activePackage = pkg
-
-        when (event.eventType) {
-            AccessibilityEvent.TYPE_VIEW_SCROLLED,
-            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
-                // Immediately hide anchored overlays while scrolling to eliminate ghosting/lag
-                overlayController.clearAnchoredOverlays()
-                scheduleScan(adapter, pkg, settings, forceReset = true)
+    private fun detectForegroundAppPackage(): String? {
+        val windowList = runCatching { windows }.getOrNull() ?: return null
+        var fallbackPkg: String? = null
+        for (window in windowList) {
+            if (window.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
+            val root = runCatching { window.root }.getOrNull() ?: continue
+            val pkg = try {
+                root.packageName?.toString()
+            } finally {
+                @Suppress("DEPRECATION")
+                runCatching { root.recycle() }
             }
-
-            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
-                // Throttle instead of continuously canceling, so active feeds aren't starved
-                scheduleScan(adapter, pkg, settings, forceReset = false)
+            if (pkg.isNullOrBlank() || AccessibilityPackagePolicy.isSystemNoisePackage(pkg)) continue
+            if (window.isActive || window.isFocused) {
+                return pkg
+            }
+            if (fallbackPkg == null) {
+                fallbackPkg = pkg
             }
         }
+        return fallbackPkg
     }
 
     private fun resolveTargetWindowRoot(pkg: String): AccessibilityNodeInfo? {
@@ -138,17 +194,97 @@ class SocialFilterAccessibilityService : AccessibilityService() {
         return null
     }
 
-    private fun extractPostsForPackage(adapter: PlatformAdapter, pkg: String): Pair<List<ExtractedPost>, Int> {
+    private fun extractPostsForPackage(adapter: PlatformAdapter, pkg: String): ExtractionResult {
         val metrics = resources.displayMetrics
-        val rootInfo = resolveTargetWindowRoot(pkg) ?: return emptyList<ExtractedPost>() to metrics.heightPixels
+        val rootInfo = resolveTargetWindowRoot(pkg)
+            ?: return ExtractionResult(emptyList(), metrics.heightPixels, windowAvailable = false)
         val uiRoot = try {
             AccessibilityNodeMapper.mapTree(rootInfo)
         } finally {
             @Suppress("DEPRECATION")
             runCatching { rootInfo.recycle() }
-        } ?: return emptyList<ExtractedPost>() to metrics.heightPixels
+        } ?: return ExtractionResult(emptyList(), metrics.heightPixels, windowAvailable = false)
         val posts = adapter.extractVisiblePosts(uiRoot, metrics.widthPixels, metrics.heightPixels)
-        return posts to metrics.heightPixels
+        return ExtractionResult(posts, metrics.heightPixels, windowAvailable = true)
+    }
+
+    private fun scheduleLiveScrollTrack(
+        adapter: PlatformAdapter,
+        pkg: String,
+        settings: AppSettings
+    ) {
+        val now = System.currentTimeMillis()
+        val elapsed = now - lastScrollTrackAtMs
+        if (elapsed >= SCROLL_TRACK_INTERVAL_MS) {
+            lastScrollTrackAtMs = now
+            performLiveScrollTrack(adapter, pkg, settings)
+        } else if (scrollTrackJob?.isActive != true) {
+            scrollTrackJob = serviceScope.launch {
+                delay((SCROLL_TRACK_INTERVAL_MS - elapsed).coerceAtLeast(16L))
+                lastScrollTrackAtMs = System.currentTimeMillis()
+                if (activePackage == pkg) {
+                    performLiveScrollTrack(adapter, pkg, settingsRepo.getCurrent())
+                }
+            }
+        }
+    }
+
+    private fun performLiveScrollTrack(
+        adapter: PlatformAdapter,
+        pkg: String,
+        settings: AppSettings
+    ) {
+        val extraction = extractPostsForPackage(adapter, pkg)
+        if (!extraction.windowAvailable) return
+        if (extraction.posts.isEmpty()) {
+            return
+        }
+        consecutiveEmptyExtractions = 0
+
+        val fastVerdicts = LinkedHashMap<String, FilterVerdict>()
+        for (post in extraction.posts) {
+            val cached = memoryCache.getForPost(post)
+            if (cached != null) {
+                fastVerdicts[post.postIdHash] = cached
+                continue
+            }
+            val local = localRuleFilter.evaluate(post, settings)
+            if (local != null) {
+                memoryCache.putVerdict(post, local)
+                fastVerdicts[post.postIdHash] = local
+            }
+        }
+
+        val paired = extraction.posts.mapNotNull { post ->
+            val v = fastVerdicts[post.postIdHash] ?: return@mapNotNull null
+            post to v
+        }
+        overlayController.showAnchoredOverlays(
+            items = paired,
+            settings = settings,
+            screenHeight = extraction.screenHeight,
+            animateNew = false
+        )
+    }
+
+    private fun resolveInstantWithMemory(
+        posts: List<ExtractedPost>,
+        settings: AppSettings
+    ): Pair<Map<String, FilterVerdict>, List<ExtractedPost>> {
+        val (dbInstant, pending) = filterPipeline.evaluateLocalAndCache(posts, settings)
+        memoryCache.putAll(posts, dbInstant)
+
+        val merged = LinkedHashMap<String, FilterVerdict>(dbInstant)
+        val trulyPending = ArrayList<ExtractedPost>(pending.size)
+        for (post in pending) {
+            val memHit = memoryCache.getForPost(post)
+            if (memHit != null) {
+                merged[post.postIdHash] = memHit
+            } else {
+                trulyPending.add(post)
+            }
+        }
+        return merged to trulyPending
     }
 
     private fun scheduleScan(
@@ -171,20 +307,26 @@ class SocialFilterAccessibilityService : AccessibilityService() {
         }
         scanJob = serviceScope.launch {
             delay(waitMs)
-            val (posts, screenHeight) = extractPostsForPackage(adapter, pkg)
+            val extraction = extractPostsForPackage(adapter, pkg)
             lastScanFinishedAtMs = System.currentTimeMillis()
+            if (!extraction.windowAvailable) return@launch
+
+            val posts = extraction.posts
+            val screenHeight = extraction.screenHeight
             if (posts.isEmpty()) {
-                overlayController.clearAnchoredOverlays()
+                consecutiveEmptyExtractions++
+                if (consecutiveEmptyExtractions >= 2) {
+                    overlayController.clearAnchoredOverlays()
+                }
                 return@launch
             }
+            consecutiveEmptyExtractions = 0
 
-            // Stage 1: instant cache + L1 rule evaluation
-            val (instantVerdicts, pendingForLlm) = filterPipeline.evaluateLocalAndCache(posts, settings)
+            // Stage 1: instant memory + SQLite cache + L1 rule evaluation
+            val (instantVerdicts, pendingForLlm) = resolveInstantWithMemory(posts, settings)
             if (activePackage != pkg) return@launch
 
-            if (instantVerdicts.isNotEmpty()) {
-                renderOverlays(posts, instantVerdicts, settings, screenHeight)
-            }
+            renderOverlays(posts, instantVerdicts, settings, screenHeight, animateNew = true)
 
             // Stage 2: optional multimodal screenshot check for short-text Xiaohongshu notes
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
@@ -210,17 +352,19 @@ class SocialFilterAccessibilityService : AccessibilityService() {
                 serviceScope.launch(Dispatchers.IO) {
                     try {
                         val result = filterPipeline.evaluatePosts(toQuery, settings)
+                        memoryCache.putAll(toQuery, result.verdicts)
                         val merged = LinkedHashMap<String, FilterVerdict>(instantVerdicts)
                         merged.putAll(result.verdicts)
                         launch(Dispatchers.Main.immediate) {
                             if (activePackage != pkg) return@launch
                             val latestSettings = settingsRepo.getCurrent()
-                            val (latestPosts, latestHeight) = extractPostsForPackage(adapter, pkg)
-                            if (latestPosts.isNotEmpty()) {
-                                val (latestInstant, _) = filterPipeline.evaluateLocalAndCache(latestPosts, latestSettings)
-                                renderOverlays(latestPosts, latestInstant, latestSettings, latestHeight)
-                            } else {
-                                renderOverlays(posts, merged, latestSettings, screenHeight)
+                            val latestExtraction = extractPostsForPackage(adapter, pkg)
+                            if (latestExtraction.windowAvailable && latestExtraction.posts.isNotEmpty()) {
+                                consecutiveEmptyExtractions = 0
+                                val (latestInstant, _) = resolveInstantWithMemory(latestExtraction.posts, latestSettings)
+                                renderOverlays(latestExtraction.posts, latestInstant, latestSettings, latestExtraction.screenHeight, animateNew = true)
+                            } else if (!latestExtraction.windowAvailable) {
+                                renderOverlays(posts, merged, latestSettings, screenHeight, animateNew = true)
                             }
                         }
                     } finally {
@@ -235,14 +379,15 @@ class SocialFilterAccessibilityService : AccessibilityService() {
         posts: List<ExtractedPost>,
         verdicts: Map<String, FilterVerdict>,
         settings: AppSettings,
-        screenHeight: Int
+        screenHeight: Int,
+        animateNew: Boolean = true
     ) {
         val paired = posts.mapNotNull { post ->
             val v = verdicts[post.postIdHash] ?: return@mapNotNull null
             post to v
         }
 
-        overlayController.showAnchoredOverlays(paired, settings, screenHeight)
+        overlayController.showAnchoredOverlays(paired, settings, screenHeight, animateNew = animateNew)
 
         // Pick highest-priority flagged item for the Top Dynamic-Island Capsule
         val topCandidate = paired
@@ -328,6 +473,7 @@ class SocialFilterAccessibilityService : AccessibilityService() {
 
                             val res = filterPipeline.evaluateWithScreenshot(post, out.toByteArray(), settings)
                             res.onSuccess { verdict ->
+                                memoryCache.putVerdict(post, verdict)
                                 val merged = LinkedHashMap<String, FilterVerdict>(existingVerdicts)
                                 merged[verdict.postIdHash] = verdict
                                 launch(Dispatchers.Main.immediate) {
@@ -381,6 +527,8 @@ class SocialFilterAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         _isServiceRunning.value = false
         scanJob?.cancel()
+        scrollTrackJob?.cancel()
+        memoryCache.clear()
         if (::overlayController.isInitialized) {
             overlayController.clearAll()
         }
@@ -392,6 +540,7 @@ class SocialFilterAccessibilityService : AccessibilityService() {
     companion object {
         private const val SCAN_DEBOUNCE_MS = 220L
         private const val MIN_CONTENT_SCAN_INTERVAL_MS = 450L
+        private const val SCROLL_TRACK_INTERVAL_MS = 45L
 
         private val _isServiceRunning = MutableStateFlow(false)
         val isServiceRunning: StateFlow<Boolean> = _isServiceRunning.asStateFlow()

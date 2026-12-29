@@ -21,14 +21,21 @@ import io.github.clearfeed.model.ExtractedPost
 import io.github.clearfeed.model.FactCheckResult
 import io.github.clearfeed.model.FilterCategory
 import io.github.clearfeed.model.FilterVerdict
+import io.github.clearfeed.service.VerdictMemoryCache
 import kotlin.math.roundToInt
 
 class OverlayController(
     private val context: Context,
     private val windowManager: WindowManager
 ) {
+    private class AnchoredOverlayEntry(
+        val view: View,
+        val styleSignature: String,
+        val params: WindowManager.LayoutParams
+    )
+
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val anchoredViews = ArrayList<View>()
+    private val anchoredViewsByKey = LinkedHashMap<String, AnchoredOverlayEntry>()
     private var topCapsuleView: View? = null
     private var factCheckCardView: View? = null
 
@@ -165,7 +172,8 @@ class OverlayController(
     fun showAnchoredOverlays(
         items: List<Pair<ExtractedPost, FilterVerdict>>,
         settings: AppSettings,
-        screenHeight: Int
+        screenHeight: Int,
+        animateNew: Boolean = true
     ) {
         if (settings.anchoredOverlayMode == AnchoredOverlayMode.OFF) {
             clearAnchoredOverlays()
@@ -177,14 +185,30 @@ class OverlayController(
         }
 
         runOnMain {
-            clearAnchoredOverlaysInternal()
             val isZh = settings.appLanguage.isChinese()
-            val safeTop = dp(84)
-            val safeBottom = (screenHeight - dp(72)).coerceAtLeast(safeTop + dp(60))
+            val safeTop = dp(52)
+            val safeBottom = (screenHeight - dp(52)).coerceAtLeast(safeTop + dp(60))
+
+            data class DesiredOverlay(
+                val key: String,
+                val post: ExtractedPost,
+                val verdict: FilterVerdict,
+                val effectiveMode: AnchoredOverlayMode,
+                val isStealthMask: Boolean,
+                val styleSignature: String,
+                val targetX: Int,
+                val targetY: Int,
+                val targetWidth: Int,
+                val targetHeight: Int
+            )
+
+            val desiredList = ArrayList<DesiredOverlay>(flagged.size)
+            val keyCounts = HashMap<String, Int>()
+            val desiredKeys = HashSet<String>()
 
             for ((post, verdict) in flagged) {
                 val clamped = post.bounds.clampVertical(safeTop, safeBottom)
-                if (clamped.height < dp(48) || clamped.width < dp(80)) continue
+                if (clamped.height < dp(36) || clamped.width < dp(80)) continue
 
                 val isStealthMask = settings.anchoredOverlayMode == AnchoredOverlayMode.STEALTH &&
                     verdict.category != FilterCategory.SUSPECTED_MISINFO
@@ -199,58 +223,117 @@ class OverlayController(
                     else -> settings.anchoredOverlayMode
                 }
 
-                val overlayView = when {
-                    isStealthMask -> buildAnchoredStealthMaskView(verdict, isZh)
-                    effectiveMode == AnchoredOverlayMode.BADGE -> buildAnchoredBadgeView(verdict, isZh)
-                    effectiveMode == AnchoredOverlayMode.MASK -> buildAnchoredMaskView(verdict, isZh)
-                    else -> continue
-                }
-
-                val params = when (effectiveMode) {
+                val (targetX, targetY, targetWidth, targetHeight) = when (effectiveMode) {
                     AnchoredOverlayMode.BADGE -> {
                         val badgeHeight = dp(26)
-                        val estimatedWidth = dp(148).coerceAtMost(clamped.width - dp(12))
-                        WindowManager.LayoutParams(
-                            estimatedWidth.coerceAtLeast(dp(96)),
-                            badgeHeight,
-                            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-                            PixelFormat.TRANSLUCENT
-                        ).apply {
-                            gravity = Gravity.TOP or Gravity.START
-                            x = (clamped.right - estimatedWidth - dp(8)).coerceAtLeast(clamped.left + dp(4))
-                            y = clamped.top + dp(8)
-                        }
+                        val estimatedWidth = dp(148).coerceAtMost(clamped.width - dp(12)).coerceAtLeast(dp(96))
+                        val x = (clamped.right - estimatedWidth - dp(8)).coerceAtLeast(clamped.left + dp(4))
+                        val y = clamped.top + dp(8)
+                        listOf(x, y, estimatedWidth, badgeHeight)
                     }
 
                     AnchoredOverlayMode.MASK -> {
                         val maskWidth = (clamped.width - dp(12)).coerceAtLeast(dp(80))
-                        val maskHeight = (clamped.height - dp(8)).coerceAtLeast(dp(44))
-                        WindowManager.LayoutParams(
-                            maskWidth,
-                            maskHeight,
-                            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-                            PixelFormat.TRANSLUCENT
-                        ).apply {
-                            gravity = Gravity.TOP or Gravity.START
-                            x = clamped.left + dp(6)
-                            y = clamped.top + dp(4)
-                        }
+                        val maskHeight = (clamped.height - dp(8)).coerceAtLeast(dp(36))
+                        listOf(clamped.left + dp(6), clamped.top + dp(4), maskWidth, maskHeight)
                     }
 
                     AnchoredOverlayMode.STEALTH, AnchoredOverlayMode.OFF -> continue
                 }
 
+                val baseKey = VerdictMemoryCache.stableOverlayKey(post)
+                val count = (keyCounts[baseKey] ?: 0) + 1
+                keyCounts[baseKey] = count
+                val key = if (count == 1) baseKey else "$baseKey#$count"
+                desiredKeys.add(key)
+
+                val styleSignature = "${effectiveMode.name}|$isStealthMask|$isZh|${verdict.category.name}|${verdict.reason.take(24)}"
+                desiredList.add(
+                    DesiredOverlay(
+                        key = key,
+                        post = post,
+                        verdict = verdict,
+                        effectiveMode = effectiveMode,
+                        isStealthMask = isStealthMask,
+                        styleSignature = styleSignature,
+                        targetX = targetX,
+                        targetY = targetY,
+                        targetWidth = targetWidth,
+                        targetHeight = targetHeight
+                    )
+                )
+            }
+
+            // 1. Remove overlays whose cards are no longer visible
+            val iterator = anchoredViewsByKey.entries.iterator()
+            while (iterator.hasNext()) {
+                val entry = iterator.next()
+                if (entry.key !in desiredKeys) {
+                    removeViewSafely(entry.value.view)
+                    iterator.remove()
+                }
+            }
+
+            // 2. Update existing overlays in place or add newly visible ones
+            for (desired in desiredList) {
+                val existing = anchoredViewsByKey[desired.key]
+                if (existing != null && existing.styleSignature == desired.styleSignature) {
+                    val p = existing.params
+                    if (p.x != desired.targetX ||
+                        p.y != desired.targetY ||
+                        p.width != desired.targetWidth ||
+                        p.height != desired.targetHeight
+                    ) {
+                        p.x = desired.targetX
+                        p.y = desired.targetY
+                        p.width = desired.targetWidth
+                        p.height = desired.targetHeight
+                        runCatching { windowManager.updateViewLayout(existing.view, p) }
+                    }
+                    existing.view.animate().cancel()
+                    existing.view.alpha = 1f
+                    continue
+                }
+
+                if (existing != null) {
+                    removeViewSafely(existing.view)
+                    anchoredViewsByKey.remove(desired.key)
+                }
+
+                val overlayView = when {
+                    desired.isStealthMask -> buildAnchoredStealthMaskView(desired.verdict, isZh)
+                    desired.effectiveMode == AnchoredOverlayMode.BADGE -> buildAnchoredBadgeView(desired.verdict, isZh)
+                    desired.effectiveMode == AnchoredOverlayMode.MASK -> buildAnchoredMaskView(desired.verdict, isZh)
+                    else -> continue
+                }
+
+                val params = WindowManager.LayoutParams(
+                    desired.targetWidth,
+                    desired.targetHeight,
+                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                        WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                    PixelFormat.TRANSLUCENT
+                ).apply {
+                    gravity = Gravity.TOP or Gravity.START
+                    x = desired.targetX
+                    y = desired.targetY
+                }
+
                 runCatching {
                     windowManager.addView(overlayView, params)
-                    anchoredViews.add(overlayView)
-                    overlayView.alpha = 0f
-                    overlayView.animate().alpha(1f).setDuration(160L).start()
+                    anchoredViewsByKey[desired.key] = AnchoredOverlayEntry(
+                        view = overlayView,
+                        styleSignature = desired.styleSignature,
+                        params = params
+                    )
+                    if (animateNew) {
+                        overlayView.alpha = 0f
+                        overlayView.animate().alpha(1f).setDuration(140L).start()
+                    } else {
+                        overlayView.alpha = 1f
+                    }
                 }
             }
         }
@@ -529,10 +612,11 @@ class OverlayController(
     }
 
     private fun clearAnchoredOverlaysInternal() {
-        val snapshot = ArrayList(anchoredViews)
-        anchoredViews.clear()
-        for (view in snapshot) {
-            removeViewSafely(view)
+        val snapshot = ArrayList(anchoredViewsByKey.values)
+        anchoredViewsByKey.clear()
+        for (entry in snapshot) {
+            entry.view.animate().cancel()
+            removeViewSafely(entry.view)
         }
     }
 

@@ -87,14 +87,14 @@ flowchart LR
 ## Quick Start
 
 1. **Download APK (Recommended)**
-   - Grab the latest **R8-shrunk `ClearFeed-v0.5.2.apk` (~2.7 MB)** (with `SHA256SUMS.txt`) from [GitHub Releases](https://github.com/jerryxyj/clearfeed/releases), or subscribe with one tap via **[Obtainium (Add ClearFeed)](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22io.github.clearfeed%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2Fjerryxyj%2Fclearfeed%22%2C%22author%22%3A%22jerryxyj%22%2C%22name%22%3A%22ClearFeed%22%7D)**. Or build from source:
+   - Grab the latest **R8-shrunk `ClearFeed-v0.5.3.apk` (~2.7 MB)** (with `SHA256SUMS.txt`) from [GitHub Releases](https://github.com/jerryxyj/clearfeed/releases), or subscribe with one tap via **[Obtainium (Add ClearFeed)](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22io.github.clearfeed%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2Fjerryxyj%2Fclearfeed%22%2C%22author%22%3A%22jerryxyj%22%2C%22name%22%3A%22ClearFeed%22%7D)**. Or build from source:
    ```bash
    ./gradlew assembleRelease
    ```
    Source build output: `app/build/outputs/apk/release/app-release.apk`
 2. **Install on Android** (Android 9 / API 28+; optional screenshot check requires Android 11+)
    ```bash
-   adb install -r ClearFeed-v0.5.2.apk
+   adb install -r ClearFeed-v0.5.3.apk
    ```
 3. **Configure Your API Key (BYOK)**
    - Open the **Settings** tab, choose **Gemini API** (free/low-cost key via [Google AI Studio](https://aistudio.google.com/apikey), default `gemini-3.5-flash-lite` + `gemini-helium`) or an **OpenAI-compatible API** (e.g. DeepSeek or local **Ollama**), enter your key, and tap **Test API Connection**.
