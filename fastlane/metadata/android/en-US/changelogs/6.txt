@@ -1,0 +1,3 @@
+- First permanently release-signed APK (enables seamless in-place updates via Obtainium and IzzyOnDroid).
+- Disabled Google APK dependency metadata block (DEPENDENCY_INFO_BLOCK) for full FOSS store compatibility.
+- Added bilingual Fastlane metadata, 512x512 store icon, sanitized screenshots, and Obtainium one-click subscription.
