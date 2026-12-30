@@ -1,0 +1,3 @@
+- 系统滚动事件 0ms 零攒批（notificationTimeout=0），滑动期轻量节点树读取（560 节点 / 16 层）与不丢帧 12ms 合并追踪。
+- 零 requestLayout GPU 视口裁剪（clipBounds）配合原始未裁剪卡片坐标，滑过顶/底栏不再逐像素重排或闪跳。
+- 修正 shiftBefore 漂移补偿，新增 scrollY/卡片位移速度回退与 120Hz Choreographer 帧间外推及 14ms 管线提前量补偿。

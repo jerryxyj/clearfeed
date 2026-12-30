@@ -22,8 +22,8 @@ class GenericFeedPlatformAdapter(
         val clampTop = (screenHeight * 0.06f).toInt()
         val clampBottom = (screenHeight * 0.94f).toInt()
         return findCandidateRows(root, screenWidth, screenHeight)
-            .map { it.bounds.clampVertical(clampTop, clampBottom) }
-            .filter { it.height >= 48 }
+            .filter { it.bounds.clampVertical(clampTop, clampBottom).height >= 48 }
+            .map { it.bounds }
     }
 
     override fun extractVisiblePosts(
@@ -83,7 +83,8 @@ class GenericFeedPlatformAdapter(
                     content = cleanBody.ifBlank { "(Promoted / 推广)" },
                     bounds = clamped,
                     hasNativeAdMarker = hasNativeAdMarker,
-                    nativeAdHint = adHint
+                    nativeAdHint = adHint,
+                    rawBounds = row.bounds
                 )
             )
         }

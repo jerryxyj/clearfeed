@@ -1,0 +1,3 @@
+- 0ms OS scroll batching (notificationTimeout=0), lightweight fast-scroll tree reads (560 nodes / 16 depth), and non-dropping 12ms coalesced tracking.
+- Zero-requestLayout GPU viewport clipping (clipBounds) with unclamped rawBounds so masks slide smoothly past top/bottom bars without resize jitter.
+- Accurate shiftBefore drift compensation, scrollY/measured-card velocity fallbacks, and 120Hz Choreographer sub-frame + 14ms pipeline lead prediction.

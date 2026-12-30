@@ -171,11 +171,21 @@ class SpatialOverlayTracker(private val maxAgeMs: Long = 1400L) {
         val post: ExtractedPost,
         val verdict: FilterVerdict,
         var bounds: NodeBounds,
-        var updatedAtMs: Long
+        var updatedAtMs: Long,
+        var lastMeasuredTop: Int,
+        var lastMeasuredAtMs: Long
     )
 
     private val lock = Any()
     private val tracksByKey = LinkedHashMap<String, ActiveTrack>()
+
+    @Volatile
+    var lastObservedShiftPx: Int = 0
+        private set
+
+    @Volatile
+    var lastObservedDtMs: Long = 0L
+        private set
 
     fun reconcile(
         platform: SocialPlatform,
@@ -183,9 +193,14 @@ class SpatialOverlayTracker(private val maxAgeMs: Long = 1400L) {
         matchedPairs: List<Pair<ExtractedPost, FilterVerdict>>,
         rawCardBounds: List<NodeBounds>,
         screenHeight: Int,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        appliedDriftPx: Int = 0,
+        snapshotAtMs: Long = nowMs
     ): List<Pair<ExtractedPost, FilterVerdict>> {
         synchronized(lock) {
+            var observedShift = 0
+            var observedDt = 0L
+
             val activeIterator = tracksByKey.entries.iterator()
             while (activeIterator.hasNext()) {
                 val track = activeIterator.next().value
@@ -202,7 +217,7 @@ class SpatialOverlayTracker(private val maxAgeMs: Long = 1400L) {
             val occupied = BooleanArray(rawCardBounds.size)
             for (post in allExtractedPosts) {
                 for (i in rawCardBounds.indices) {
-                    if (!occupied[i] && isSameCardBounds(post.bounds, rawCardBounds[i])) {
+                    if (!occupied[i] && isSameCardBounds(post.rawBounds, rawCardBounds[i])) {
                         occupied[i] = true
                     }
                 }
@@ -240,9 +255,19 @@ class SpatialOverlayTracker(private val maxAgeMs: Long = 1400L) {
                 if (bestIndex >= 0) {
                     val matchedBounds = rawCardBounds[bestIndex]
                     occupied[bestIndex] = true
+                    val uncompensatedNewTop = matchedBounds.top - appliedDriftPx
+                    if (observedDt == 0L && snapshotAtMs > track.lastMeasuredAtMs) {
+                        val dt = snapshotAtMs - track.lastMeasuredAtMs
+                        if (dt in 4L..180L) {
+                            observedShift = uncompensatedNewTop - track.lastMeasuredTop
+                            observedDt = dt
+                        }
+                    }
                     track.bounds = matchedBounds
                     track.updatedAtMs = nowMs
-                    result.add(track.post.copy(bounds = matchedBounds) to track.verdict)
+                    track.lastMeasuredTop = uncompensatedNewTop
+                    track.lastMeasuredAtMs = snapshotAtMs
+                    result.add(track.post.copy(bounds = matchedBounds, rawBounds = matchedBounds) to track.verdict)
                 } else {
                     staleIterator.remove()
                 }
@@ -251,16 +276,30 @@ class SpatialOverlayTracker(private val maxAgeMs: Long = 1400L) {
             for ((post, verdict) in matchedPairs) {
                 if (!verdict.category.isFlagged) continue
                 val key = VerdictMemoryCache.stableOverlayKey(post)
+                val newRawBounds = post.rawBounds
+                val uncompensatedNewTop = newRawBounds.top - appliedDriftPx
+                val prevTrack = tracksByKey[key]
+                if (observedDt == 0L && prevTrack != null && snapshotAtMs > prevTrack.lastMeasuredAtMs) {
+                    val dt = snapshotAtMs - prevTrack.lastMeasuredAtMs
+                    if (dt in 4L..180L) {
+                        observedShift = uncompensatedNewTop - prevTrack.lastMeasuredTop
+                        observedDt = dt
+                    }
+                }
                 tracksByKey[key] = ActiveTrack(
                     key = key,
                     platform = platform,
                     post = post,
                     verdict = verdict,
-                    bounds = post.bounds,
-                    updatedAtMs = nowMs
+                    bounds = newRawBounds,
+                    updatedAtMs = nowMs,
+                    lastMeasuredTop = uncompensatedNewTop,
+                    lastMeasuredAtMs = snapshotAtMs
                 )
             }
 
+            lastObservedShiftPx = observedShift
+            lastObservedDtMs = observedDt
             return result
         }
     }
@@ -268,6 +307,8 @@ class SpatialOverlayTracker(private val maxAgeMs: Long = 1400L) {
     fun clear() {
         synchronized(lock) {
             tracksByKey.clear()
+            lastObservedShiftPx = 0
+            lastObservedDtMs = 0L
         }
     }
 
@@ -300,9 +341,18 @@ class ScrollDeltaTracker {
     var cumulativeShiftY: Long = 0L
         private set
 
+    @Volatile
+    var velocityPxPerMs: Float = 0f
+        private set
+
+    @Volatile
+    var lastMotionAtMs: Long = 0L
+        private set
+
     private var lastScrollY: Int = -1
     private var lastSourceTag: String = ""
     private var lastEventAtMs: Long = 0L
+    private var lastDeltaEventAtMs: Long = 0L
 
     fun onScrollEvent(
         scrollDeltaX: Int,
@@ -326,16 +376,20 @@ class ScrollDeltaTracker {
                 }
                 if (scrollDeltaY != 0 && abs(scrollDeltaY) <= maxJump) {
                     val screenShift = -scrollDeltaY
+                    updateVelocityLocked(screenShift, prevEventAtMs = lastDeltaEventAtMs, nowMs = nowMs)
                     cumulativeShiftY += screenShift
                     lastScrollY = scrollY
                     lastSourceTag = className
                     lastEventAtMs = nowMs
+                    lastDeltaEventAtMs = nowMs
+                    lastMotionAtMs = nowMs
                     return screenShift
                 }
                 return 0
             }
 
-            if (scrollY >= 0 && maxScrollY > 0) {
+            if (scrollY >= 0) {
+                val prevEventAtMs = if (lastDeltaEventAtMs > 0L) lastDeltaEventAtMs else lastEventAtMs
                 val dy = if (className == lastSourceTag &&
                     lastScrollY >= 0 &&
                     nowMs - lastEventAtMs <= 280L
@@ -349,11 +403,82 @@ class ScrollDeltaTracker {
                 lastEventAtMs = nowMs
                 if (dy != 0 && abs(dy) <= maxJump) {
                     val screenShift = -dy
+                    updateVelocityLocked(screenShift, prevEventAtMs = prevEventAtMs, nowMs = nowMs)
                     cumulativeShiftY += screenShift
+                    lastDeltaEventAtMs = nowMs
+                    lastMotionAtMs = nowMs
                     return screenShift
                 }
             }
             return 0
+        }
+    }
+
+    private fun updateVelocityLocked(screenShift: Int, prevEventAtMs: Long, nowMs: Long) {
+        val gap = nowMs - prevEventAtMs
+        val dt = if (prevEventAtMs > 0L && gap in 1L..120L) gap.coerceAtLeast(4L) else 12L
+        val inst = (screenShift.toFloat() / dt.toFloat()).coerceIn(-MAX_VELOCITY_PX_PER_MS, MAX_VELOCITY_PX_PER_MS)
+        velocityPxPerMs = if (lastMotionAtMs == 0L || nowMs - lastMotionAtMs > 80L || velocityPxPerMs * inst < 0f) {
+            inst * 0.75f
+        } else {
+            velocityPxPerMs * 0.42f + inst * 0.58f
+        }
+    }
+
+    fun recordMeasuredCardShift(
+        dyPx: Int,
+        dtMs: Long,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (dtMs !in 4L..180L) return false
+        synchronized(lock) {
+            if (abs(dyPx) <= 1 && dtMs >= 12L) {
+                if (lastDeltaEventAtMs == 0L || nowMs - lastDeltaEventAtMs >= 12L) {
+                    velocityPxPerMs = 0f
+                    lastMotionAtMs = 0L
+                    return true
+                }
+                return false
+            }
+            if (lastDeltaEventAtMs > 0L && nowMs - lastDeltaEventAtMs <= DIRECT_DELTA_FRESH_MS) {
+                return false
+            }
+            val inst = (dyPx.toFloat() / dtMs.coerceAtLeast(4L).toFloat())
+                .coerceIn(-MAX_VELOCITY_PX_PER_MS, MAX_VELOCITY_PX_PER_MS)
+            if (abs(inst) > MAX_VELOCITY_PX_PER_MS * 0.95f && abs(dyPx) > 900) {
+                return false
+            }
+            velocityPxPerMs = if (lastMotionAtMs == 0L || nowMs - lastMotionAtMs > 80L || velocityPxPerMs * inst < 0f) {
+                inst * 0.75f
+            } else {
+                velocityPxPerMs * 0.42f + inst * 0.58f
+            }
+            lastMotionAtMs = nowMs
+            return true
+        }
+    }
+
+    fun currentVelocityPxPerMs(nowMs: Long = System.currentTimeMillis()): Float {
+        return if (lastMotionAtMs > 0L && nowMs - lastMotionAtMs <= ACTIVE_VELOCITY_WINDOW_MS) {
+            velocityPxPerMs
+        } else {
+            0f
+        }
+    }
+
+    fun computeLeadOffsetPx(
+        nowMs: Long = System.currentTimeMillis(),
+        leadMs: Float = 14f,
+        maxLeadPx: Int = 36
+    ): Int {
+        val v = currentVelocityPxPerMs(nowMs)
+        return (v * leadMs).toInt().coerceIn(-maxLeadPx, maxLeadPx)
+    }
+
+    fun stopVelocity() {
+        synchronized(lock) {
+            velocityPxPerMs = 0f
+            lastMotionAtMs = 0L
         }
     }
 
@@ -362,6 +487,15 @@ class ScrollDeltaTracker {
             lastScrollY = -1
             lastSourceTag = ""
             lastEventAtMs = 0L
+            lastDeltaEventAtMs = 0L
+            velocityPxPerMs = 0f
+            lastMotionAtMs = 0L
         }
+    }
+
+    companion object {
+        const val MAX_VELOCITY_PX_PER_MS = 4.5f
+        const val ACTIVE_VELOCITY_WINDOW_MS = 48L
+        const val DIRECT_DELTA_FRESH_MS = 34L
     }
 }

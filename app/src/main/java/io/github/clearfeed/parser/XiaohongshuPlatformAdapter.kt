@@ -25,8 +25,8 @@ class XiaohongshuPlatformAdapter : PlatformAdapter {
         val clampTop = (screenHeight * 0.06f).toInt()
         val clampBottom = (screenHeight * 0.94f).toInt()
         return findOuterWaterfallCards(root, screenWidth, screenHeight)
-            .map { it.bounds.clampVertical(clampTop, clampBottom) }
-            .filter { it.height >= 48 }
+            .filter { it.bounds.clampVertical(clampTop, clampBottom).height >= 48 }
+            .map { it.bounds }
     }
 
     override fun extractVisiblePosts(
@@ -133,7 +133,8 @@ class XiaohongshuPlatformAdapter : PlatformAdapter {
                     content = title.ifBlank { "(小红书广告卡片)" },
                     bounds = clamped,
                     hasNativeAdMarker = adHint != null,
-                    nativeAdHint = adHint
+                    nativeAdHint = adHint,
+                    rawBounds = card.bounds
                 )
             )
         }

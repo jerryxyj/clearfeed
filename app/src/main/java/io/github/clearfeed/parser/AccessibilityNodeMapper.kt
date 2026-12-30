@@ -6,22 +6,29 @@ import io.github.clearfeed.model.NodeBounds
 import io.github.clearfeed.model.UiNode
 
 object AccessibilityNodeMapper {
-    private const val MAX_DEPTH = 28
-    private const val MAX_NODES = 1400
+    const val DEFAULT_MAX_DEPTH = 28
+    const val DEFAULT_MAX_NODES = 1400
+    const val FAST_SCROLL_MAX_DEPTH = 16
+    const val FAST_SCROLL_MAX_NODES = 560
     private const val MAX_CHILDREN_PER_NODE = 64
 
-    fun mapTree(root: AccessibilityNodeInfo?): UiNode? {
+    fun mapTree(
+        root: AccessibilityNodeInfo?,
+        maxNodes: Int = DEFAULT_MAX_NODES,
+        maxDepth: Int = DEFAULT_MAX_DEPTH
+    ): UiNode? {
         root ?: return null
-        val counter = NodeCounter(MAX_NODES)
-        return mapNode(root, depth = 0, counter = counter)
+        val counter = NodeCounter(maxNodes)
+        return mapNode(root, depth = 0, maxDepth = maxDepth, counter = counter)
     }
 
     private fun mapNode(
         node: AccessibilityNodeInfo,
         depth: Int,
+        maxDepth: Int,
         counter: NodeCounter
     ): UiNode? {
-        if (depth > MAX_DEPTH) return null
+        if (depth > maxDepth) return null
 
         val rect = Rect()
         node.getBoundsInScreen(rect)
@@ -31,13 +38,13 @@ object AccessibilityNodeMapper {
         if (!counter.tryConsume()) return null
         val bounds = NodeBounds(rect.left, rect.top, rect.right, rect.bottom)
 
-        val children = if (depth < MAX_DEPTH && node.childCount > 0) {
+        val children = if (depth < maxDepth && node.childCount > 0) {
             val list = ArrayList<UiNode>(node.childCount.coerceAtMost(MAX_CHILDREN_PER_NODE))
             val childLimit = node.childCount.coerceAtMost(MAX_CHILDREN_PER_NODE)
             for (i in 0 until childLimit) {
                 val childInfo = node.getChild(i) ?: continue
                 try {
-                    mapNode(childInfo, depth + 1, counter)?.let(list::add)
+                    mapNode(childInfo, depth + 1, maxDepth = maxDepth, counter = counter)?.let(list::add)
                 } finally {
                     @Suppress("DEPRECATION")
                     runCatching { childInfo.recycle() }
