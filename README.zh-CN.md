@@ -87,14 +87,14 @@ flowchart LR
 ## 快速开始
 
 1. **直接下载 APK（推荐）**
-   - 前往 [GitHub Releases](https://github.com/jerryxyj/clearfeed/releases) 下载最新版 **R8 压缩包 `ClearFeed-v0.5.4.apk`（约 2.7 MB）**（附带 `SHA256SUMS.txt` 校验文件），也可点击 **[Obtainium 一键订阅 ClearFeed](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22io.github.clearfeed%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2Fjerryxyj%2Fclearfeed%22%2C%22author%22%3A%22jerryxyj%22%2C%22name%22%3A%22ClearFeed%22%7D)** 自动跟踪更新，或自行从源码构建：
+   - 前往 [GitHub Releases](https://github.com/jerryxyj/clearfeed/releases) 下载最新版 **R8 压缩包 `ClearFeed-v0.5.5.apk`（约 2.7 MB）**（附带 `SHA256SUMS.txt` 校验文件），也可点击 **[Obtainium 一键订阅 ClearFeed](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22io.github.clearfeed%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2Fjerryxyj%2Fclearfeed%22%2C%22author%22%3A%22jerryxyj%22%2C%22name%22%3A%22ClearFeed%22%7D)** 自动跟踪更新，或自行从源码构建：
    ```bash
    ./gradlew assembleRelease
    ```
    源码构建产物路径：`app/build/outputs/apk/release/app-release.apk`
 2. **安装到 Android 手机**（Android 9 / API 28+，纯图看图鉴广需 Android 11+）
    ```bash
-   adb install -r ClearFeed-v0.5.4.apk
+   adb install -r ClearFeed-v0.5.5.apk
    ```
 3. **填写 API Key**
    - 前往「设置」页面，选择 **Gemini API**（可在 [Google AI Studio](https://aistudio.google.com/apikey) 获取免费/低价 Key，默认 `gemini-3.5-flash-lite` + `gemini-helium`）或 **OpenAI 兼容接口**（如 DeepSeek 或本地 **Ollama**），填入 Key 后点击「测试 API 连接」。

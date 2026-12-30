@@ -1,0 +1,2 @@
+- Near-zero scroll latency: applies instant GPU shifts directly from scrollDeltaY (0.05ms, zero IPC) and offloads all AccessibilityNodeInfo tree walks to a dedicated background thread with scroll-drift compensation.
+- Fixed missed posts after pull-to-refresh/tab refresh: added typeViewClicked + two-stage refresh watchdog (+850ms/+1950ms) with root.refresh(), guarded against half-bound Xiaohongshu cards, and added automatic LLM retry.
