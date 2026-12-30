@@ -10,6 +10,7 @@ import io.github.clearfeed.model.VerdictSource
 import io.github.clearfeed.model.computePostHash
 import io.github.clearfeed.service.AccessibilityPackagePolicy
 import io.github.clearfeed.service.PackageEventDecision
+import io.github.clearfeed.service.ScrollDeltaTracker
 import io.github.clearfeed.service.SpatialOverlayTracker
 import io.github.clearfeed.service.VerdictMemoryCache
 import org.junit.Assert.assertEquals
@@ -229,5 +230,65 @@ class AccessibilityOverlayTrackerTest {
             nowMs = 1200L
         )
         assertEquals(0, dropped.size)
+    }
+
+    @Test
+    fun scrollDeltaTracker_andShiftActiveTracks_computeInstantVerticalShifts() {
+        val tracker = ScrollDeltaTracker()
+        assertEquals(
+            0,
+            tracker.onScrollEvent(-1, -1, -1, -1, "androidx.recyclerview.widget.RecyclerView", 2400, 1000L)
+        )
+        assertEquals(
+            0,
+            tracker.onScrollEvent(0, 120, 120, 5000, "androidx.viewpager2.widget.ViewPager2", 2400, 1010L)
+        )
+        assertEquals(
+            0,
+            tracker.onScrollEvent(90, 10, 10, 5000, "androidx.recyclerview.widget.RecyclerView", 2400, 1020L)
+        )
+        assertEquals(
+            -80,
+            tracker.onScrollEvent(0, 80, 100, 5000, "androidx.recyclerview.widget.RecyclerView", 2400, 1030L)
+        )
+        assertEquals(-80L, tracker.cumulativeShiftY)
+
+        // Legacy scrollY fallback when scrollDeltaX/Y are both -1
+        val legacy = ScrollDeltaTracker()
+        assertEquals(0, legacy.onScrollEvent(-1, -1, 200, 4000, "android.widget.ListView", 2400, 1000L))
+        assertEquals(-65, legacy.onScrollEvent(-1, -1, 265, 4000, "android.widget.ListView", 2400, 1050L))
+        assertEquals(-65L, legacy.cumulativeShiftY)
+
+        val spatial = SpatialOverlayTracker()
+        val adPost = ExtractedPost(
+            postIdHash = "ad_shift",
+            platform = SocialPlatform.X,
+            screenContext = ScreenContext.SINGLE_COLUMN_FEED,
+            author = "@promo",
+            content = "Instant shift test ad post content",
+            bounds = NodeBounds(0, 500, 1080, 900)
+        )
+        val verdict = FilterVerdict(
+            postIdHash = "ad_shift",
+            category = FilterCategory.HARD_AD,
+            confidence = 0.96f,
+            reason = "广告",
+            source = VerdictSource.L1_LOCAL_RULE,
+            platform = SocialPlatform.X,
+            previewText = adPost.content,
+            author = adPost.author
+        )
+        spatial.reconcile(SocialPlatform.X, listOf(adPost), listOf(adPost to verdict), listOf(adPost.bounds), 2400, 1000L)
+        spatial.shiftActiveTracks(-80)
+        val afterShift = spatial.reconcile(
+            SocialPlatform.X,
+            emptyList(),
+            emptyList(),
+            listOf(NodeBounds(0, 420, 1080, 820)),
+            2400,
+            1050L
+        )
+        assertEquals(1, afterShift.size)
+        assertEquals(NodeBounds(0, 420, 1080, 820), afterShift[0].first.bounds)
     }
 }

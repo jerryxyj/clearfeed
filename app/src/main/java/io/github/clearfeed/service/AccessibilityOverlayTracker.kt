@@ -271,6 +271,18 @@ class SpatialOverlayTracker(private val maxAgeMs: Long = 1400L) {
         }
     }
 
+    fun shiftActiveTracks(dyPx: Int) {
+        if (dyPx == 0) return
+        synchronized(lock) {
+            for (track in tracksByKey.values) {
+                track.bounds = track.bounds.copy(
+                    top = track.bounds.top + dyPx,
+                    bottom = track.bounds.bottom + dyPx
+                )
+            }
+        }
+    }
+
     private fun isSameCardBounds(a: NodeBounds, b: NodeBounds): Boolean {
         val xOverlap = min(a.right, b.right) - max(a.left, b.left)
         val yOverlap = min(a.bottom, b.bottom) - max(a.top, b.top)
@@ -278,5 +290,78 @@ class SpatialOverlayTracker(private val maxAgeMs: Long = 1400L) {
         val minW = min(a.width, b.width).coerceAtLeast(1)
         val minH = min(a.height, b.height).coerceAtLeast(1)
         return xOverlap >= minW * 0.60 && yOverlap >= minH * 0.55
+    }
+}
+
+class ScrollDeltaTracker {
+    private val lock = Any()
+
+    @Volatile
+    var cumulativeShiftY: Long = 0L
+        private set
+
+    private var lastScrollY: Int = -1
+    private var lastSourceTag: String = ""
+    private var lastEventAtMs: Long = 0L
+
+    fun onScrollEvent(
+        scrollDeltaX: Int,
+        scrollDeltaY: Int,
+        scrollY: Int,
+        maxScrollY: Int,
+        className: String,
+        screenHeight: Int,
+        nowMs: Long = System.currentTimeMillis()
+    ): Int {
+        if (className.contains("viewpager", ignoreCase = true)) {
+            return 0
+        }
+        val maxJump = (screenHeight * 0.65f).toInt().coerceAtLeast(300)
+
+        synchronized(lock) {
+            // API 28+ scrollDeltaX/Y are both -1 when unset
+            if (!(scrollDeltaX == -1 && scrollDeltaY == -1)) {
+                if (abs(scrollDeltaX) > abs(scrollDeltaY) && abs(scrollDeltaX) > 8) {
+                    return 0
+                }
+                if (scrollDeltaY != 0 && abs(scrollDeltaY) <= maxJump) {
+                    val screenShift = -scrollDeltaY
+                    cumulativeShiftY += screenShift
+                    lastScrollY = scrollY
+                    lastSourceTag = className
+                    lastEventAtMs = nowMs
+                    return screenShift
+                }
+                return 0
+            }
+
+            if (scrollY >= 0 && maxScrollY > 0) {
+                val dy = if (className == lastSourceTag &&
+                    lastScrollY >= 0 &&
+                    nowMs - lastEventAtMs <= 280L
+                ) {
+                    scrollY - lastScrollY
+                } else {
+                    0
+                }
+                lastScrollY = scrollY
+                lastSourceTag = className
+                lastEventAtMs = nowMs
+                if (dy != 0 && abs(dy) <= maxJump) {
+                    val screenShift = -dy
+                    cumulativeShiftY += screenShift
+                    return screenShift
+                }
+            }
+            return 0
+        }
+    }
+
+    fun reset() {
+        synchronized(lock) {
+            lastScrollY = -1
+            lastSourceTag = ""
+            lastEventAtMs = 0L
+        }
     }
 }

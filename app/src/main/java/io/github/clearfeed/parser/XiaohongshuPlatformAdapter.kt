@@ -111,6 +111,8 @@ class XiaohongshuPlatformAdapter : PlatformAdapter {
 
             val title = cleanSegments.maxByOrNull { it.length } ?: ""
             if (title.length < 4 && adHint == null) continue
+            // Skip half-bound cards (e.g., author-only while pull-to-refresh is still binding title)
+            if (cleanSegments.size == 1 && title.length < 10 && adHint == null) continue
 
             val author = cleanSegments
                 .filter { it != title && it.length in 2..20 && !METRIC_REGEX.matches(it) }

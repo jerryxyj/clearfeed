@@ -33,12 +33,19 @@ class OverlayController(
     private class AnchoredChildEntry(
         val view: View,
         val styleSignature: String,
+        val effectiveMode: AnchoredOverlayMode,
+        var rawLeft: Int,
+        var rawTop: Int,
+        var rawRight: Int,
+        var rawBottom: Int,
         var width: Int,
         var height: Int
     )
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var anchoredHostView: FrameLayout? = null
+    private var cachedHostOffsetX: Int = 0
+    private var cachedHostOffsetY: Int = 0
     private val anchoredChildrenByKey = LinkedHashMap<String, AnchoredChildEntry>()
     private var topCapsuleView: View? = null
     private var factCheckCardView: View? = null
@@ -285,6 +292,8 @@ class OverlayController(
             host.visibility = View.VISIBLE
             val hostLoc = IntArray(2)
             host.getLocationOnScreen(hostLoc)
+            cachedHostOffsetX = hostLoc[0]
+            cachedHostOffsetY = hostLoc[1]
 
             // 1. Remove children whose cards are no longer visible
             val iterator = anchoredChildrenByKey.entries.iterator()
@@ -303,6 +312,11 @@ class OverlayController(
                 val localY = (desired.targetY - hostLoc[1]).toFloat()
                 val existing = anchoredChildrenByKey[desired.key]
                 if (existing != null && existing.styleSignature == desired.styleSignature) {
+                    existing.rawLeft = desired.post.bounds.left
+                    existing.rawTop = desired.post.bounds.top
+                    existing.rawRight = desired.post.bounds.right
+                    existing.rawBottom = desired.post.bounds.bottom
+                    existing.view.visibility = View.VISIBLE
                     existing.view.translationX = localX
                     existing.view.translationY = localY
                     if (abs(existing.width - desired.targetWidth) >= 2 ||
@@ -341,6 +355,7 @@ class OverlayController(
                 )
                 overlayView.translationX = localX
                 overlayView.translationY = localY
+                overlayView.visibility = View.VISIBLE
                 if (animateNew) {
                     overlayView.alpha = 0f
                 } else {
@@ -350,11 +365,78 @@ class OverlayController(
                 anchoredChildrenByKey[desired.key] = AnchoredChildEntry(
                     view = overlayView,
                     styleSignature = desired.styleSignature,
+                    effectiveMode = desired.effectiveMode,
+                    rawLeft = desired.post.bounds.left,
+                    rawTop = desired.post.bounds.top,
+                    rawRight = desired.post.bounds.right,
+                    rawBottom = desired.post.bounds.bottom,
                     width = desired.targetWidth,
                     height = desired.targetHeight
                 )
                 if (animateNew) {
                     overlayView.animate().alpha(1f).setDuration(120L).start()
+                }
+            }
+        }
+    }
+
+    fun applyVerticalScrollDelta(dyPx: Int, screenHeight: Int) {
+        if (dyPx == 0) return
+        runOnMain {
+            val host = anchoredHostView ?: return@runOnMain
+            if (anchoredChildrenByKey.isEmpty()) return@runOnMain
+            if (host.visibility != View.VISIBLE) return@runOnMain
+
+            val safeTop = dp(52)
+            val safeBottom = (screenHeight - dp(52)).coerceAtLeast(safeTop + dp(60))
+
+            for (entry in anchoredChildrenByKey.values) {
+                entry.rawTop += dyPx
+                entry.rawBottom += dyPx
+
+                val clampedTop = entry.rawTop.coerceIn(safeTop, safeBottom)
+                val clampedBottom = entry.rawBottom.coerceIn(safeTop, safeBottom).coerceAtLeast(clampedTop)
+                val clampedHeight = clampedBottom - clampedTop
+                val clampedWidth = (entry.rawRight - entry.rawLeft).coerceAtLeast(0)
+
+                if (clampedHeight < dp(36) || clampedWidth < dp(80)) {
+                    entry.view.visibility = View.INVISIBLE
+                    continue
+                }
+
+                val targetX: Int
+                val targetY: Int
+                val targetW: Int
+                val targetH: Int
+                when (entry.effectiveMode) {
+                    AnchoredOverlayMode.BADGE -> {
+                        targetH = dp(26)
+                        targetW = dp(148).coerceAtMost(clampedWidth - dp(12)).coerceAtLeast(dp(96))
+                        targetX = (entry.rawRight - targetW - dp(8)).coerceAtLeast(entry.rawLeft + dp(4))
+                        targetY = clampedTop + dp(8)
+                    }
+
+                    AnchoredOverlayMode.MASK -> {
+                        targetW = (clampedWidth - dp(12)).coerceAtLeast(dp(80))
+                        targetH = (clampedHeight - dp(8)).coerceAtLeast(dp(36))
+                        targetX = entry.rawLeft + dp(6)
+                        targetY = clampedTop + dp(4)
+                    }
+
+                    AnchoredOverlayMode.STEALTH, AnchoredOverlayMode.OFF -> continue
+                }
+
+                entry.view.visibility = View.VISIBLE
+                entry.view.translationX = (targetX - cachedHostOffsetX).toFloat()
+                entry.view.translationY = (targetY - cachedHostOffsetY).toFloat()
+                if (abs(entry.width - targetW) >= 2 || abs(entry.height - targetH) >= 2) {
+                    entry.width = targetW
+                    entry.height = targetH
+                    entry.view.layoutParams = FrameLayout.LayoutParams(
+                        targetW,
+                        targetH,
+                        Gravity.TOP or Gravity.START
+                    )
                 }
             }
         }

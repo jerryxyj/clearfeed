@@ -308,4 +308,38 @@ class PlatformAdaptersTest {
         assertEquals(1, rawBounds.size)
         assertEquals(NodeBounds(16, 200, 524, 500), rawBounds[0])
     }
+
+    @Test
+    fun xhsAdapter_skipsHalfBoundShortAuthorOnlyCardAfterRefresh() {
+        val root = UiNode(
+            bounds = NodeBounds(0, 0, 1080, 2400),
+            children = listOf(
+                UiNode(
+                    className = "androidx.recyclerview.widget.RecyclerView",
+                    isScrollable = true,
+                    bounds = NodeBounds(0, 150, 1080, 2250),
+                    children = listOf(
+                        UiNode(
+                            isClickable = true,
+                            bounds = NodeBounds(16, 260, 524, 920),
+                            children = listOf(
+                                UiNode(text = "阿杰日常", bounds = NodeBounds(24, 860, 220, 900))
+                            )
+                        ),
+                        UiNode(
+                            isClickable = true,
+                            bounds = NodeBounds(556, 260, 1064, 920),
+                            children = listOf(
+                                UiNode(text = "这是一个超过十个字符的完整笔记标题", bounds = NodeBounds(564, 820, 1040, 890))
+                            )
+                        )
+                    )
+                )
+            )
+        )
+
+        val posts = XiaohongshuPlatformAdapter().extractVisiblePosts(root, 1080, 2400)
+        assertEquals(1, posts.size)
+        assertEquals("这是一个超过十个字符的完整笔记标题", posts[0].content)
+    }
 }
