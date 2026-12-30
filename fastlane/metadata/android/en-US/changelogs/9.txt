@@ -1,0 +1,2 @@
+- Replaced per-card WindowManager windows with a single full-screen hardware-accelerated overlay host using GPU translationX/translationY (0 Binder IPC during scroll) and lowered notificationTimeout from 120ms to 16ms (~60Hz).
+- Added 18ms live scroll tracking + 65ms post-scroll snap, SpatialOverlayTracker for partially clipped cards, prefix-based memory cache fallback, and video countdown timer filtering.

@@ -1,6 +1,7 @@
 package io.github.clearfeed.parser
 
 import io.github.clearfeed.model.ExtractedPost
+import io.github.clearfeed.model.NodeBounds
 import io.github.clearfeed.model.ScreenContext
 import io.github.clearfeed.model.SocialPlatform
 import io.github.clearfeed.model.UiNode
@@ -12,6 +13,19 @@ class GenericFeedPlatformAdapter(
     private val defaultAuthor: String
 ) : PlatformAdapter {
 
+    override fun extractVisibleCardBounds(
+        root: UiNode,
+        screenWidth: Int,
+        screenHeight: Int
+    ): List<NodeBounds> {
+        if (screenWidth <= 0 || screenHeight <= 0) return emptyList()
+        val clampTop = (screenHeight * 0.06f).toInt()
+        val clampBottom = (screenHeight * 0.94f).toInt()
+        return findCandidateRows(root, screenWidth, screenHeight)
+            .map { it.bounds.clampVertical(clampTop, clampBottom) }
+            .filter { it.height >= 48 }
+    }
+
     override fun extractVisiblePosts(
         root: UiNode,
         screenWidth: Int,
@@ -19,40 +33,9 @@ class GenericFeedPlatformAdapter(
     ): List<ExtractedPost> {
         if (screenWidth <= 0 || screenHeight <= 0) return emptyList()
 
-        val feedTop = (screenHeight * 0.08f).toInt()
-        val feedBottom = (screenHeight * 0.90f).toInt()
-        val clampTop = (screenHeight * 0.09f).toInt()
-        val clampBottom = (screenHeight * 0.89f).toInt()
-        val minRowWidth = (screenWidth * 0.75f).toInt()
-        val maxFallbackRowHeight = (screenHeight * 0.82f).toInt()
-
-        val container = findMainFeedContainer(root, screenHeight) ?: root
-        var candidateRows = container.children.filter { child ->
-            child.bounds.width >= minRowWidth &&
-                child.bounds.height >= 96 &&
-                child.bounds.bottom > feedTop &&
-                child.bounds.top < feedBottom
-        }
-        if (candidateRows.isEmpty()) {
-            val wideNodes = NodeTextUtils.findNodes(container) { node ->
-                node !== container &&
-                    node.bounds.width >= minRowWidth &&
-                    node.bounds.height in 96..maxFallbackRowHeight &&
-                    node.bounds.bottom > feedTop &&
-                    node.bounds.top < feedBottom &&
-                    (node.text.isNotBlank() || node.contentDesc.isNotBlank() || node.children.isNotEmpty())
-            }
-            candidateRows = wideNodes.filter { candidate ->
-                wideNodes.none { other ->
-                    other !== candidate &&
-                        other.bounds.left <= candidate.bounds.left &&
-                        other.bounds.top <= candidate.bounds.top &&
-                        other.bounds.right >= candidate.bounds.right &&
-                        other.bounds.bottom >= candidate.bounds.bottom &&
-                        (other.bounds.width.toLong() * other.bounds.height) > (candidate.bounds.width.toLong() * candidate.bounds.height)
-                }
-            }
-        }
+        val clampTop = (screenHeight * 0.06f).toInt()
+        val clampBottom = (screenHeight * 0.94f).toInt()
+        val candidateRows = findCandidateRows(root, screenWidth, screenHeight)
 
         val posts = ArrayList<ExtractedPost>()
         val seenHashes = HashSet<String>()
@@ -107,6 +90,39 @@ class GenericFeedPlatformAdapter(
         return posts
     }
 
+    private fun findCandidateRows(root: UiNode, screenWidth: Int, screenHeight: Int): List<UiNode> {
+        val feedTop = (screenHeight * 0.06f).toInt()
+        val feedBottom = (screenHeight * 0.94f).toInt()
+        val minRowWidth = (screenWidth * 0.75f).toInt()
+        val maxFallbackRowHeight = (screenHeight * 0.82f).toInt()
+        val container = findMainFeedContainer(root, screenHeight) ?: root
+        val directRows = container.children.filter { child ->
+            child.bounds.width >= minRowWidth &&
+                child.bounds.height >= 72 &&
+                child.bounds.bottom > feedTop &&
+                child.bounds.top < feedBottom
+        }
+        if (directRows.isNotEmpty()) return directRows
+        val wideNodes = NodeTextUtils.findNodes(container) { node ->
+            node !== container &&
+                node.bounds.width >= minRowWidth &&
+                node.bounds.height in 72..maxFallbackRowHeight &&
+                node.bounds.bottom > feedTop &&
+                node.bounds.top < feedBottom &&
+                (node.text.isNotBlank() || node.contentDesc.isNotBlank() || node.children.isNotEmpty())
+        }
+        return wideNodes.filter { candidate ->
+            wideNodes.none { other ->
+                other !== candidate &&
+                    other.bounds.left <= candidate.bounds.left &&
+                    other.bounds.top <= candidate.bounds.top &&
+                    other.bounds.right >= candidate.bounds.right &&
+                    other.bounds.bottom >= candidate.bounds.bottom &&
+                    (other.bounds.width.toLong() * other.bounds.height) > (candidate.bounds.width.toLong() * candidate.bounds.height)
+            }
+        }
+    }
+
     private fun findMainFeedContainer(root: UiNode, screenHeight: Int): UiNode? {
         val candidates = NodeTextUtils.findNodes(root) { node ->
             val cls = node.className.lowercase()
@@ -141,6 +157,8 @@ class GenericFeedPlatformAdapter(
         val normalized = text.trim().lowercase()
         if (normalized.isEmpty()) return true
         if (normalized in NOISE_TOKENS) return true
+        if (normalized == "live" || normalized == "直播中") return true
+        if (NodeTextUtils.isMediaTimerToken(normalized)) return true
         if (METRIC_ONLY_REGEX.matches(normalized)) return true
         return false
     }

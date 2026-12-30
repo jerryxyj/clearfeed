@@ -1,0 +1,2 @@
+- 将无障碍贴合层重构为单个全屏硬件加速宿主窗（滑动期间直接改写 GPU translationX/translationY，零 WindowManager IPC），并将系统事件节流降至 16ms（~60Hz）。
+- 新增 18ms 滑动实时跟随 + 65ms 停稳吸附、SpatialOverlayTracker 部分遮挡卡片追踪、28 字前缀兜底缓存，并过滤视频倒计时抖动噪声。

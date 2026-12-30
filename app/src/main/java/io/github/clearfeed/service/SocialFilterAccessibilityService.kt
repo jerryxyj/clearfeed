@@ -19,6 +19,7 @@ import io.github.clearfeed.model.AppSettings
 import io.github.clearfeed.model.ExtractedPost
 import io.github.clearfeed.model.FilterCategory
 import io.github.clearfeed.model.FilterVerdict
+import io.github.clearfeed.model.NodeBounds
 import io.github.clearfeed.model.ScreenContext
 import io.github.clearfeed.model.SocialPlatform
 import io.github.clearfeed.overlay.OverlayController
@@ -60,10 +61,12 @@ class SocialFilterAccessibilityService : AccessibilityService() {
     private var activePackage: String = ""
     private var scanJob: Job? = null
     private var scrollTrackJob: Job? = null
+    private var postScrollSnapJob: Job? = null
     private var lastScanFinishedAtMs: Long = 0L
     private var lastScrollTrackAtMs: Long = 0L
     private var consecutiveEmptyExtractions: Int = 0
     private val memoryCache = VerdictMemoryCache()
+    private val spatialTracker = SpatialOverlayTracker()
     private val localRuleFilter = LocalRuleFilter()
     private val inFlightHashes = Collections.synchronizedSet(HashSet<String>())
     private var lastAutoSwipeTimeMs: Long = 0L
@@ -71,6 +74,7 @@ class SocialFilterAccessibilityService : AccessibilityService() {
 
     private data class ExtractionResult(
         val posts: List<ExtractedPost>,
+        val cardBounds: List<NodeBounds>,
         val screenHeight: Int,
         val windowAvailable: Boolean
     )
@@ -115,6 +119,8 @@ class SocialFilterAccessibilityService : AccessibilityService() {
                 activePackage = ""
                 scanJob?.cancel()
                 scrollTrackJob?.cancel()
+                postScrollSnapJob?.cancel()
+                spatialTracker.clear()
                 consecutiveEmptyExtractions = 0
                 overlayController.clearAll()
                 return
@@ -124,14 +130,23 @@ class SocialFilterAccessibilityService : AccessibilityService() {
                 val targetAdapter = adapter ?: return
                 if (activePackage != pkg) {
                     activePackage = pkg
+                    postScrollSnapJob?.cancel()
+                    spatialTracker.clear()
                     consecutiveEmptyExtractions = 0
                     overlayController.clearAnchoredOverlays()
                 }
 
                 when (event.eventType) {
                     AccessibilityEvent.TYPE_VIEW_SCROLLED -> {
-                        // Keep overlays attached and glide them smoothly in place while scrolling
+                        // Keep overlays attached and glide them smoothly on GPU RenderNode while scrolling
                         scheduleLiveScrollTrack(targetAdapter, pkg, settings)
+                        postScrollSnapJob?.cancel()
+                        postScrollSnapJob = serviceScope.launch {
+                            delay(POST_SCROLL_SNAP_MS)
+                            if (activePackage == pkg) {
+                                performLiveScrollTrack(targetAdapter, pkg, settingsRepo.getCurrent())
+                            }
+                        }
                         scheduleScan(targetAdapter, pkg, settings, forceReset = true)
                     }
 
@@ -197,15 +212,16 @@ class SocialFilterAccessibilityService : AccessibilityService() {
     private fun extractPostsForPackage(adapter: PlatformAdapter, pkg: String): ExtractionResult {
         val metrics = resources.displayMetrics
         val rootInfo = resolveTargetWindowRoot(pkg)
-            ?: return ExtractionResult(emptyList(), metrics.heightPixels, windowAvailable = false)
+            ?: return ExtractionResult(emptyList(), emptyList(), metrics.heightPixels, windowAvailable = false)
         val uiRoot = try {
             AccessibilityNodeMapper.mapTree(rootInfo)
         } finally {
             @Suppress("DEPRECATION")
             runCatching { rootInfo.recycle() }
-        } ?: return ExtractionResult(emptyList(), metrics.heightPixels, windowAvailable = false)
+        } ?: return ExtractionResult(emptyList(), emptyList(), metrics.heightPixels, windowAvailable = false)
         val posts = adapter.extractVisiblePosts(uiRoot, metrics.widthPixels, metrics.heightPixels)
-        return ExtractionResult(posts, metrics.heightPixels, windowAvailable = true)
+        val cardBounds = adapter.extractVisibleCardBounds(uiRoot, metrics.widthPixels, metrics.heightPixels)
+        return ExtractionResult(posts, cardBounds, metrics.heightPixels, windowAvailable = true)
     }
 
     private fun scheduleLiveScrollTrack(
@@ -259,8 +275,15 @@ class SocialFilterAccessibilityService : AccessibilityService() {
             val v = fastVerdicts[post.postIdHash] ?: return@mapNotNull null
             post to v
         }
+        val reconciled = spatialTracker.reconcile(
+            platform = adapter.platform,
+            allExtractedPosts = extraction.posts,
+            matchedPairs = paired,
+            rawCardBounds = extraction.cardBounds,
+            screenHeight = extraction.screenHeight
+        )
         overlayController.showAnchoredOverlays(
-            items = paired,
+            items = reconciled,
             settings = settings,
             screenHeight = extraction.screenHeight,
             animateNew = false
@@ -326,7 +349,15 @@ class SocialFilterAccessibilityService : AccessibilityService() {
             val (instantVerdicts, pendingForLlm) = resolveInstantWithMemory(posts, settings)
             if (activePackage != pkg) return@launch
 
-            renderOverlays(posts, instantVerdicts, settings, screenHeight, animateNew = true)
+            renderOverlays(
+                platform = adapter.platform,
+                posts = posts,
+                verdicts = instantVerdicts,
+                settings = settings,
+                screenHeight = screenHeight,
+                cardBounds = extraction.cardBounds,
+                animateNew = true
+            )
 
             // Stage 2: optional multimodal screenshot check for short-text Xiaohongshu notes
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
@@ -362,9 +393,25 @@ class SocialFilterAccessibilityService : AccessibilityService() {
                             if (latestExtraction.windowAvailable && latestExtraction.posts.isNotEmpty()) {
                                 consecutiveEmptyExtractions = 0
                                 val (latestInstant, _) = resolveInstantWithMemory(latestExtraction.posts, latestSettings)
-                                renderOverlays(latestExtraction.posts, latestInstant, latestSettings, latestExtraction.screenHeight, animateNew = true)
+                                renderOverlays(
+                                    platform = adapter.platform,
+                                    posts = latestExtraction.posts,
+                                    verdicts = latestInstant,
+                                    settings = latestSettings,
+                                    screenHeight = latestExtraction.screenHeight,
+                                    cardBounds = latestExtraction.cardBounds,
+                                    animateNew = true
+                                )
                             } else if (!latestExtraction.windowAvailable) {
-                                renderOverlays(posts, merged, latestSettings, screenHeight, animateNew = true)
+                                renderOverlays(
+                                    platform = adapter.platform,
+                                    posts = posts,
+                                    verdicts = merged,
+                                    settings = latestSettings,
+                                    screenHeight = screenHeight,
+                                    cardBounds = extraction.cardBounds,
+                                    animateNew = true
+                                )
                             }
                         }
                     } finally {
@@ -376,18 +423,27 @@ class SocialFilterAccessibilityService : AccessibilityService() {
     }
 
     private fun renderOverlays(
+        platform: SocialPlatform,
         posts: List<ExtractedPost>,
         verdicts: Map<String, FilterVerdict>,
         settings: AppSettings,
         screenHeight: Int,
+        cardBounds: List<NodeBounds> = emptyList(),
         animateNew: Boolean = true
     ) {
         val paired = posts.mapNotNull { post ->
             val v = verdicts[post.postIdHash] ?: return@mapNotNull null
             post to v
         }
+        val reconciled = spatialTracker.reconcile(
+            platform = platform,
+            allExtractedPosts = posts,
+            matchedPairs = paired,
+            rawCardBounds = cardBounds,
+            screenHeight = screenHeight
+        )
 
-        overlayController.showAnchoredOverlays(paired, settings, screenHeight, animateNew = animateNew)
+        overlayController.showAnchoredOverlays(reconciled, settings, screenHeight, animateNew = animateNew)
 
         // Pick highest-priority flagged item for the Top Dynamic-Island Capsule
         val topCandidate = paired
@@ -478,7 +534,13 @@ class SocialFilterAccessibilityService : AccessibilityService() {
                                 merged[verdict.postIdHash] = verdict
                                 launch(Dispatchers.Main.immediate) {
                                     if (activePackage == pkg) {
-                                        renderOverlays(allPosts, merged, settings, screenHeight)
+                                        renderOverlays(
+                                            platform = post.platform,
+                                            posts = allPosts,
+                                            verdicts = merged,
+                                            settings = settings,
+                                            screenHeight = screenHeight
+                                        )
                                     }
                                 }
                             }
@@ -528,6 +590,8 @@ class SocialFilterAccessibilityService : AccessibilityService() {
         _isServiceRunning.value = false
         scanJob?.cancel()
         scrollTrackJob?.cancel()
+        postScrollSnapJob?.cancel()
+        spatialTracker.clear()
         memoryCache.clear()
         if (::overlayController.isInitialized) {
             overlayController.clearAll()
@@ -540,7 +604,8 @@ class SocialFilterAccessibilityService : AccessibilityService() {
     companion object {
         private const val SCAN_DEBOUNCE_MS = 220L
         private const val MIN_CONTENT_SCAN_INTERVAL_MS = 450L
-        private const val SCROLL_TRACK_INTERVAL_MS = 45L
+        private const val SCROLL_TRACK_INTERVAL_MS = 18L
+        private const val POST_SCROLL_SNAP_MS = 65L
 
         private val _isServiceRunning = MutableStateFlow(false)
         val isServiceRunning: StateFlow<Boolean> = _isServiceRunning.asStateFlow()

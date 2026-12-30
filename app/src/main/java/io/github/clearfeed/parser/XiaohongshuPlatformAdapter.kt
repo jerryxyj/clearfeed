@@ -16,6 +16,19 @@ class XiaohongshuPlatformAdapter : PlatformAdapter {
         "com.xingin.xhs.international"
     )
 
+    override fun extractVisibleCardBounds(
+        root: UiNode,
+        screenWidth: Int,
+        screenHeight: Int
+    ): List<NodeBounds> {
+        if (screenWidth <= 0 || screenHeight <= 0) return emptyList()
+        val clampTop = (screenHeight * 0.06f).toInt()
+        val clampBottom = (screenHeight * 0.94f).toInt()
+        return findOuterWaterfallCards(root, screenWidth, screenHeight)
+            .map { it.bounds.clampVertical(clampTop, clampBottom) }
+            .filter { it.height >= 48 }
+    }
+
     override fun extractVisiblePosts(
         root: UiNode,
         screenWidth: Int,
@@ -30,16 +43,16 @@ class XiaohongshuPlatformAdapter : PlatformAdapter {
         return extractPostDetail(root, screenWidth, screenHeight)
     }
 
-    private fun extractWaterfallCards(
+    private fun findOuterWaterfallCards(
         root: UiNode,
         screenWidth: Int,
         screenHeight: Int
-    ): List<ExtractedPost> {
+    ): List<UiNode> {
         val minCardWidth = (screenWidth * 0.36f).toInt()
         val maxCardWidth = (screenWidth * 0.56f).toInt()
-        val minCardHeight = (screenHeight * 0.14f).toInt()
-        val clampTop = (screenHeight * 0.09f).toInt()
-        val clampBottom = (screenHeight * 0.89f).toInt()
+        val minCardHeight = (screenHeight * 0.06f).toInt().coerceAtLeast(88)
+        val clampTop = (screenHeight * 0.06f).toInt()
+        val clampBottom = (screenHeight * 0.94f).toInt()
 
         val cardCandidates = ArrayList<UiNode>()
         fun collectCandidates(node: UiNode, parentIsList: Boolean) {
@@ -59,7 +72,7 @@ class XiaohongshuPlatformAdapter : PlatformAdapter {
         collectCandidates(root, parentIsList = false)
 
         // Keep outer-most cards to avoid matching nested clickable subviews inside the same card.
-        val outerCards = cardCandidates.filter { candidate ->
+        return cardCandidates.filter { candidate ->
             cardCandidates.none { other ->
                 other !== candidate &&
                     other.bounds.left <= candidate.bounds.left &&
@@ -69,6 +82,16 @@ class XiaohongshuPlatformAdapter : PlatformAdapter {
                     (other.bounds.width * other.bounds.height) > (candidate.bounds.width * candidate.bounds.height)
             }
         }
+    }
+
+    private fun extractWaterfallCards(
+        root: UiNode,
+        screenWidth: Int,
+        screenHeight: Int
+    ): List<ExtractedPost> {
+        val clampTop = (screenHeight * 0.06f).toInt()
+        val clampBottom = (screenHeight * 0.94f).toInt()
+        val outerCards = findOuterWaterfallCards(root, screenWidth, screenHeight)
 
         val posts = ArrayList<ExtractedPost>()
         val seenHashes = HashSet<String>()
@@ -188,6 +211,8 @@ class XiaohongshuPlatformAdapter : PlatformAdapter {
         val t = text.trim()
         if (t.isEmpty()) return true
         if (t in NOISE_TOKENS) return true
+        if (t == "直播中" || t.equals("LIVE", ignoreCase = true)) return true
+        if (NodeTextUtils.isMediaTimerToken(t)) return true
         if (METRIC_REGEX.matches(t)) return true
         return false
     }
