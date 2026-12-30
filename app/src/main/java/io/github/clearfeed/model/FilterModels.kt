@@ -85,7 +85,8 @@ data class ExtractedPost(
     val hasNativeAdMarker: Boolean = false,
     val nativeAdHint: String? = null,
     val isImageHeavyShortText: Boolean = false,
-    val imageUrl: String? = null
+    val imageUrl: String? = null,
+    val rawBounds: NodeBounds = bounds
 )
 
 @Serializable

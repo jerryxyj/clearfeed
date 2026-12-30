@@ -291,4 +291,96 @@ class AccessibilityOverlayTrackerTest {
         assertEquals(1, afterShift.size)
         assertEquals(NodeBounds(0, 420, 1080, 820), afterShift[0].first.bounds)
     }
+
+    @Test
+    fun scrollDeltaTracker_estimatesVelocityLeadClampingDecayAndScrollYWithoutMax() {
+        val tracker = ScrollDeltaTracker()
+        // scrollY fallback works even when maxScrollY == -1
+        assertEquals(0, tracker.onScrollEvent(-1, -1, 100, -1, "android.widget.ScrollView", 2400, 1000L))
+        assertEquals(-40, tracker.onScrollEvent(-1, -1, 140, -1, "android.widget.ScrollView", 2400, 1020L))
+        assertEquals(-40L, tracker.cumulativeShiftY)
+
+        // Lead is negative (upward card shift) and decays to 0 after ACTIVE_VELOCITY_WINDOW_MS (48ms)
+        val leadActive = tracker.computeLeadOffsetPx(nowMs = 1030L, leadMs = 14f, maxLeadPx = 36)
+        assertEquals(true, leadActive < 0 && leadActive >= -36)
+        assertEquals(0f, tracker.currentVelocityPxPerMs(nowMs = 1070L), 0.001f)
+        assertEquals(0, tracker.computeLeadOffsetPx(nowMs = 1070L))
+
+        // Extreme delta clamps lead to maxLeadPx
+        val fast = ScrollDeltaTracker()
+        fast.onScrollEvent(0, 600, 600, 5000, "androidx.recyclerview.widget.RecyclerView", 2400, 2000L)
+        fast.onScrollEvent(0, 600, 1200, 5000, "androidx.recyclerview.widget.RecyclerView", 2400, 2010L)
+        assertEquals(-36, fast.computeLeadOffsetPx(nowMs = 2012L, leadMs = 14f, maxLeadPx = 36))
+    }
+
+    @Test
+    fun scrollDeltaTracker_recordMeasuredCardShiftFallbackFreshGuardAndStop() {
+        val tracker = ScrollDeltaTracker()
+        // Fallback works when no scrollDeltaY events arrived
+        assertEquals(true, tracker.recordMeasuredCardShift(dyPx = -32, dtMs = 16L, nowMs = 1000L))
+        assertEquals(true, tracker.currentVelocityPxPerMs(nowMs = 1010L) < -1.0f)
+
+        // Direct scrollDeltaY marks delta fresh; measured shift within 34ms is ignored
+        tracker.onScrollEvent(0, 10, 100, 5000, "androidx.recyclerview.widget.RecyclerView", 2400, 1020L)
+        assertEquals(false, tracker.recordMeasuredCardShift(dyPx = -90, dtMs = 16L, nowMs = 1040L))
+
+        // Physical stop (abs(dyPx) <= 1 over dt >= 12ms) zeroes velocity once delta isn't fresh (<12ms)
+        assertEquals(true, tracker.recordMeasuredCardShift(dyPx = 0, dtMs = 16L, nowMs = 1040L))
+        assertEquals(0f, tracker.currentVelocityPxPerMs(nowMs = 1041L), 0.001f)
+    }
+
+    @Test
+    fun spatialTracker_preservesRawBoundsAndReportsUnshiftedMeasuredDisplacement() {
+        val spatial = SpatialOverlayTracker()
+        val raw1 = NodeBounds(16, -120, 524, 520)
+        val clamped1 = raw1.clampVertical(140, 2260)
+        val post1 = ExtractedPost(
+            postIdHash = "edge_ad",
+            platform = SocialPlatform.XIAOHONGSHU,
+            screenContext = ScreenContext.WATERFALL_GRID,
+            author = "品牌方",
+            content = "屏幕边缘未裁剪卡片测试内容",
+            bounds = clamped1,
+            rawBounds = raw1
+        )
+        val verdict = FilterVerdict(
+            postIdHash = "edge_ad",
+            category = FilterCategory.SOFT_AD,
+            confidence = 0.9f,
+            reason = "软广",
+            source = VerdictSource.L2_LLM,
+            platform = SocialPlatform.XIAOHONGSHU,
+            previewText = post1.content,
+            author = post1.author
+        )
+        val first = spatial.reconcile(
+            platform = SocialPlatform.XIAOHONGSHU,
+            allExtractedPosts = listOf(post1),
+            matchedPairs = listOf(post1 to verdict),
+            rawCardBounds = listOf(raw1),
+            screenHeight = 2400,
+            nowMs = 1000L,
+            appliedDriftPx = 0,
+            snapshotAtMs = 1000L
+        )
+        assertEquals(raw1, first[0].first.rawBounds)
+
+        // Next snapshot: physical card moved -50px (to -170), plus drift compensation of -20px (to -190)
+        val raw2Compensated = NodeBounds(16, -190, 524, 450)
+        val post2 = post1.copy(bounds = raw2Compensated.clampVertical(140, 2260), rawBounds = raw2Compensated)
+        val second = spatial.reconcile(
+            platform = SocialPlatform.XIAOHONGSHU,
+            allExtractedPosts = listOf(post2),
+            matchedPairs = listOf(post2 to verdict),
+            rawCardBounds = listOf(raw2Compensated),
+            screenHeight = 2400,
+            nowMs = 1020L,
+            appliedDriftPx = -20,
+            snapshotAtMs = 1016L
+        )
+        assertEquals(raw2Compensated, second[0].first.rawBounds)
+        // Uncompensated displacement: (-190 - (-20)) - (-120) = -50 over 16ms
+        assertEquals(-50, spatial.lastObservedShiftPx)
+        assertEquals(16L, spatial.lastObservedDtMs)
+    }
 }

@@ -3,13 +3,16 @@ package io.github.clearfeed.overlay
 import android.content.Context
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.text.TextUtils
 import android.util.TypedValue
+import android.view.Choreographer
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
@@ -32,6 +35,7 @@ class OverlayController(
 ) {
     private class AnchoredChildEntry(
         val view: View,
+        val innerContent: View?,
         val styleSignature: String,
         val effectiveMode: AnchoredOverlayMode,
         var rawLeft: Int,
@@ -46,12 +50,73 @@ class OverlayController(
     private var anchoredHostView: FrameLayout? = null
     private var cachedHostOffsetX: Int = 0
     private var cachedHostOffsetY: Int = 0
+    private var hostOffsetValid: Boolean = false
+    private val reusableClipRect = Rect()
+    private var lastClipTop: Int = -1
+    private var lastClipBottom: Int = -1
+    private var lastClipRight: Int = -1
     private val anchoredChildrenByKey = LinkedHashMap<String, AnchoredChildEntry>()
     private var topCapsuleView: View? = null
     private var factCheckCardView: View? = null
 
+    private var activeVelocityPxPerMs: Float = 0f
+    private var currentLeadY: Float = 0f
+    private var extrapolatedShiftY: Float = 0f
+    private var lastVelocitySampleUptimeMs: Long = 0L
+    private var lastAnchorUpdateUptimeMs: Long = 0L
+    private var lastFrameUptimeMs: Long = 0L
+    private var lastScreenHeight: Int = 0
+    private var choreographerPosted: Boolean = false
+
     private val dismissCapsuleRunnable = Runnable { fadeOutAndRemoveTopCapsule() }
     private val dismissFactCheckRunnable = Runnable { fadeOutAndRemoveFactCheckCard() }
+
+    private val frameCallback = Choreographer.FrameCallback { frameTimeNanos ->
+        choreographerPosted = false
+        val host = anchoredHostView
+        if (host == null || host.visibility != View.VISIBLE || anchoredChildrenByKey.isEmpty()) {
+            activeVelocityPxPerMs = 0f
+            currentLeadY = 0f
+            extrapolatedShiftY = 0f
+            lastFrameUptimeMs = 0L
+            return@FrameCallback
+        }
+        val nowMs = (frameTimeNanos / 1_000_000L).takeIf { it > 0L } ?: SystemClock.uptimeMillis()
+        val dtMs = if (lastFrameUptimeMs > 0L) (nowMs - lastFrameUptimeMs).coerceIn(1L, 20L) else 8L
+        lastFrameUptimeMs = nowMs
+
+        val ageMs = nowMs - lastVelocitySampleUptimeMs
+        val keepRunning = if (ageMs <= MOTION_ACTIVE_WINDOW_MS && abs(activeVelocityPxPerMs) >= 0.08f) {
+            val targetLead = (activeVelocityPxPerMs * PIPELINE_LEAD_MS).coerceIn(-MAX_LEAD_PX, MAX_LEAD_PX)
+            currentLeadY = currentLeadY * 0.40f + targetLead * 0.60f
+            if (nowMs - lastAnchorUpdateUptimeMs >= 6L) {
+                extrapolatedShiftY = (extrapolatedShiftY + activeVelocityPxPerMs * dtMs)
+                    .coerceIn(-MAX_EXTRAPOLATED_PX, MAX_EXTRAPOLATED_PX)
+            }
+            true
+        } else {
+            currentLeadY *= 0.45f
+            if (abs(currentLeadY) < 0.6f) currentLeadY = 0f
+            extrapolatedShiftY *= 0.45f
+            if (abs(extrapolatedShiftY) < 0.6f) extrapolatedShiftY = 0f
+            currentLeadY != 0f || extrapolatedShiftY != 0f
+        }
+
+        val screenH = lastScreenHeight.takeIf { it > 0 } ?: context.resources.displayMetrics.heightPixels
+        val safeTop = dp(52)
+        val safeBottom = (screenH - dp(52)).coerceAtLeast(safeTop + dp(60))
+        updateHostClipAndOffsets(host, safeTop, safeBottom)
+        val transientY = currentLeadY + extrapolatedShiftY
+        for (entry in anchoredChildrenByKey.values) {
+            applyEntryTransform(entry, safeTop, safeBottom, transientY)
+        }
+
+        if (keepRunning) {
+            scheduleNextFrame()
+        } else {
+            lastFrameUptimeMs = 0L
+        }
+    }
 
     private fun runOnMain(block: () -> Unit) {
         if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -199,6 +264,7 @@ class OverlayController(
             val isZh = settings.appLanguage.isChinese()
             val safeTop = dp(52)
             val safeBottom = (screenHeight - dp(52)).coerceAtLeast(safeTop + dp(60))
+            lastScreenHeight = screenHeight
 
             data class DesiredOverlay(
                 val key: String,
@@ -207,8 +273,6 @@ class OverlayController(
                 val effectiveMode: AnchoredOverlayMode,
                 val isStealthMask: Boolean,
                 val styleSignature: String,
-                val targetX: Int,
-                val targetY: Int,
                 val targetWidth: Int,
                 val targetHeight: Int
             )
@@ -218,8 +282,9 @@ class OverlayController(
             val desiredKeys = HashSet<String>()
 
             for ((post, verdict) in flagged) {
-                val clamped = post.bounds.clampVertical(safeTop, safeBottom)
-                if (clamped.height < dp(36) || clamped.width < dp(80)) continue
+                val raw = post.rawBounds
+                val visibleSlice = raw.clampVertical(safeTop, safeBottom)
+                if (visibleSlice.height < dp(36) || raw.width < dp(80)) continue
 
                 val isStealthMask = settings.anchoredOverlayMode == AnchoredOverlayMode.STEALTH &&
                     verdict.category != FilterCategory.SUSPECTED_MISINFO
@@ -234,19 +299,17 @@ class OverlayController(
                     else -> settings.anchoredOverlayMode
                 }
 
-                val (targetX, targetY, targetWidth, targetHeight) = when (effectiveMode) {
+                val (targetWidth, targetHeight) = when (effectiveMode) {
                     AnchoredOverlayMode.BADGE -> {
                         val badgeHeight = dp(26)
-                        val estimatedWidth = dp(148).coerceAtMost(clamped.width - dp(12)).coerceAtLeast(dp(96))
-                        val x = (clamped.right - estimatedWidth - dp(8)).coerceAtLeast(clamped.left + dp(4))
-                        val y = clamped.top + dp(8)
-                        listOf(x, y, estimatedWidth, badgeHeight)
+                        val estimatedWidth = dp(148).coerceAtMost(raw.width - dp(12)).coerceAtLeast(dp(96))
+                        estimatedWidth to badgeHeight
                     }
 
                     AnchoredOverlayMode.MASK -> {
-                        val maskWidth = (clamped.width - dp(12)).coerceAtLeast(dp(80))
-                        val maskHeight = (clamped.height - dp(8)).coerceAtLeast(dp(36))
-                        listOf(clamped.left + dp(6), clamped.top + dp(4), maskWidth, maskHeight)
+                        val maskWidth = (raw.width - dp(12)).coerceAtLeast(dp(80))
+                        val maskHeight = (raw.height - dp(8)).coerceAtLeast(dp(36))
+                        maskWidth to maskHeight
                     }
 
                     AnchoredOverlayMode.STEALTH, AnchoredOverlayMode.OFF -> continue
@@ -267,8 +330,6 @@ class OverlayController(
                         effectiveMode = effectiveMode,
                         isStealthMask = isStealthMask,
                         styleSignature = styleSignature,
-                        targetX = targetX,
-                        targetY = targetY,
                         targetWidth = targetWidth,
                         targetHeight = targetHeight
                     )
@@ -276,6 +337,7 @@ class OverlayController(
             }
 
             if (desiredList.isEmpty()) {
+                stopChoreographer()
                 val host = anchoredHostView
                 if (host != null && anchoredChildrenByKey.isNotEmpty()) {
                     for (entry in anchoredChildrenByKey.values) {
@@ -290,10 +352,15 @@ class OverlayController(
 
             val host = ensureAnchoredHostView() ?: return@runOnMain
             host.visibility = View.VISIBLE
-            val hostLoc = IntArray(2)
-            host.getLocationOnScreen(hostLoc)
-            cachedHostOffsetX = hostLoc[0]
-            cachedHostOffsetY = hostLoc[1]
+            updateHostClipAndOffsets(host, safeTop, safeBottom)
+
+            val nowMs = SystemClock.uptimeMillis()
+            extrapolatedShiftY = 0f
+            lastAnchorUpdateUptimeMs = nowMs
+            if (animateNew && nowMs - lastVelocitySampleUptimeMs > MOTION_ACTIVE_WINDOW_MS) {
+                currentLeadY = 0f
+            }
+            val transientY = currentLeadY
 
             // 1. Remove children whose cards are no longer visible
             val iterator = anchoredChildrenByKey.entries.iterator()
@@ -306,19 +373,15 @@ class OverlayController(
                 }
             }
 
-            // 2. Move existing overlays on GPU RenderNode (0 WindowManager IPC!) or add new ones
+            // 2. Move existing overlays on GPU RenderNode (0 WindowManager IPC, 0 scroll requestLayout!)
             for (desired in desiredList) {
-                val localX = (desired.targetX - hostLoc[0]).toFloat()
-                val localY = (desired.targetY - hostLoc[1]).toFloat()
+                val raw = desired.post.rawBounds
                 val existing = anchoredChildrenByKey[desired.key]
                 if (existing != null && existing.styleSignature == desired.styleSignature) {
-                    existing.rawLeft = desired.post.bounds.left
-                    existing.rawTop = desired.post.bounds.top
-                    existing.rawRight = desired.post.bounds.right
-                    existing.rawBottom = desired.post.bounds.bottom
-                    existing.view.visibility = View.VISIBLE
-                    existing.view.translationX = localX
-                    existing.view.translationY = localY
+                    existing.rawLeft = raw.left
+                    existing.rawTop = raw.top
+                    existing.rawRight = raw.right
+                    existing.rawBottom = raw.bottom
                     if (abs(existing.width - desired.targetWidth) >= 2 ||
                         abs(existing.height - desired.targetHeight) >= 2
                     ) {
@@ -330,6 +393,7 @@ class OverlayController(
                             Gravity.TOP or Gravity.START
                         )
                     }
+                    applyEntryTransform(existing, safeTop, safeBottom, transientY)
                     existing.view.animate().cancel()
                     existing.view.alpha = 1f
                     continue
@@ -341,9 +405,9 @@ class OverlayController(
                     anchoredChildrenByKey.remove(desired.key)
                 }
 
-                val overlayView = when {
+                val (overlayView, innerContent) = when {
                     desired.isStealthMask -> buildAnchoredStealthMaskView(desired.verdict, isZh)
-                    desired.effectiveMode == AnchoredOverlayMode.BADGE -> buildAnchoredBadgeView(desired.verdict, isZh)
+                    desired.effectiveMode == AnchoredOverlayMode.BADGE -> buildAnchoredBadgeView(desired.verdict, isZh) to null
                     desired.effectiveMode == AnchoredOverlayMode.MASK -> buildAnchoredMaskView(desired.verdict, isZh)
                     else -> continue
                 }
@@ -353,26 +417,22 @@ class OverlayController(
                     desired.targetHeight,
                     Gravity.TOP or Gravity.START
                 )
-                overlayView.translationX = localX
-                overlayView.translationY = localY
-                overlayView.visibility = View.VISIBLE
-                if (animateNew) {
-                    overlayView.alpha = 0f
-                } else {
-                    overlayView.alpha = 1f
-                }
-                host.addView(overlayView, lp)
-                anchoredChildrenByKey[desired.key] = AnchoredChildEntry(
+                overlayView.alpha = if (animateNew) 0f else 1f
+                val childEntry = AnchoredChildEntry(
                     view = overlayView,
+                    innerContent = innerContent,
                     styleSignature = desired.styleSignature,
                     effectiveMode = desired.effectiveMode,
-                    rawLeft = desired.post.bounds.left,
-                    rawTop = desired.post.bounds.top,
-                    rawRight = desired.post.bounds.right,
-                    rawBottom = desired.post.bounds.bottom,
+                    rawLeft = raw.left,
+                    rawTop = raw.top,
+                    rawRight = raw.right,
+                    rawBottom = raw.bottom,
                     width = desired.targetWidth,
                     height = desired.targetHeight
                 )
+                applyEntryTransform(childEntry, safeTop, safeBottom, transientY)
+                host.addView(overlayView, lp)
+                anchoredChildrenByKey[desired.key] = childEntry
                 if (animateNew) {
                     overlayView.animate().alpha(1f).setDuration(120L).start()
                 }
@@ -380,65 +440,169 @@ class OverlayController(
         }
     }
 
-    fun applyVerticalScrollDelta(dyPx: Int, screenHeight: Int) {
-        if (dyPx == 0) return
+    fun applyVerticalScrollDelta(dyPx: Int, velocityPxPerMs: Float, screenHeight: Int) {
         runOnMain {
             val host = anchoredHostView ?: return@runOnMain
-            if (anchoredChildrenByKey.isEmpty()) return@runOnMain
-            if (host.visibility != View.VISIBLE) return@runOnMain
+            if (anchoredChildrenByKey.isEmpty() || host.visibility != View.VISIBLE) return@runOnMain
+
+            val nowMs = SystemClock.uptimeMillis()
+            lastScreenHeight = screenHeight
+            activeVelocityPxPerMs = velocityPxPerMs
+            lastVelocitySampleUptimeMs = nowMs
+
+            if (dyPx != 0) {
+                for (entry in anchoredChildrenByKey.values) {
+                    entry.rawTop += dyPx
+                    entry.rawBottom += dyPx
+                }
+                extrapolatedShiftY = 0f
+                lastAnchorUpdateUptimeMs = nowMs
+            }
+
+            val targetLead = (velocityPxPerMs * PIPELINE_LEAD_MS).coerceIn(-MAX_LEAD_PX, MAX_LEAD_PX)
+            currentLeadY = currentLeadY * 0.42f + targetLead * 0.58f
 
             val safeTop = dp(52)
             val safeBottom = (screenHeight - dp(52)).coerceAtLeast(safeTop + dp(60))
-
+            updateHostClipAndOffsets(host, safeTop, safeBottom)
+            val transientY = currentLeadY + extrapolatedShiftY
             for (entry in anchoredChildrenByKey.values) {
-                entry.rawTop += dyPx
-                entry.rawBottom += dyPx
+                applyEntryTransform(entry, safeTop, safeBottom, transientY)
+            }
 
-                val clampedTop = entry.rawTop.coerceIn(safeTop, safeBottom)
-                val clampedBottom = entry.rawBottom.coerceIn(safeTop, safeBottom).coerceAtLeast(clampedTop)
-                val clampedHeight = clampedBottom - clampedTop
-                val clampedWidth = (entry.rawRight - entry.rawLeft).coerceAtLeast(0)
+            if (abs(activeVelocityPxPerMs) >= 0.08f || currentLeadY != 0f || extrapolatedShiftY != 0f) {
+                scheduleNextFrame()
+            }
+        }
+    }
 
-                if (clampedHeight < dp(36) || clampedWidth < dp(80)) {
-                    entry.view.visibility = View.INVISIBLE
-                    continue
-                }
+    fun onMeasuredScrollVelocity(velocityPxPerMs: Float, screenHeight: Int) {
+        runOnMain {
+            val host = anchoredHostView ?: return@runOnMain
+            if (anchoredChildrenByKey.isEmpty() || host.visibility != View.VISIBLE) return@runOnMain
 
-                val targetX: Int
-                val targetY: Int
-                val targetW: Int
-                val targetH: Int
-                when (entry.effectiveMode) {
-                    AnchoredOverlayMode.BADGE -> {
-                        targetH = dp(26)
-                        targetW = dp(148).coerceAtMost(clampedWidth - dp(12)).coerceAtLeast(dp(96))
-                        targetX = (entry.rawRight - targetW - dp(8)).coerceAtLeast(entry.rawLeft + dp(4))
-                        targetY = clampedTop + dp(8)
-                    }
+            val nowMs = SystemClock.uptimeMillis()
+            lastScreenHeight = screenHeight
+            activeVelocityPxPerMs = velocityPxPerMs
+            lastVelocitySampleUptimeMs = nowMs
+            if (abs(velocityPxPerMs) < 0.05f) {
+                currentLeadY *= 0.35f
+                extrapolatedShiftY = 0f
+                if (abs(currentLeadY) < 0.6f) currentLeadY = 0f
+            } else {
+                val targetLead = (velocityPxPerMs * PIPELINE_LEAD_MS).coerceIn(-MAX_LEAD_PX, MAX_LEAD_PX)
+                currentLeadY = currentLeadY * 0.42f + targetLead * 0.58f
+            }
 
-                    AnchoredOverlayMode.MASK -> {
-                        targetW = (clampedWidth - dp(12)).coerceAtLeast(dp(80))
-                        targetH = (clampedHeight - dp(8)).coerceAtLeast(dp(36))
-                        targetX = entry.rawLeft + dp(6)
-                        targetY = clampedTop + dp(4)
-                    }
+            val safeTop = dp(52)
+            val safeBottom = (screenHeight - dp(52)).coerceAtLeast(safeTop + dp(60))
+            updateHostClipAndOffsets(host, safeTop, safeBottom)
+            val transientY = currentLeadY + extrapolatedShiftY
+            for (entry in anchoredChildrenByKey.values) {
+                applyEntryTransform(entry, safeTop, safeBottom, transientY)
+            }
+            if (abs(activeVelocityPxPerMs) >= 0.08f || currentLeadY != 0f || extrapolatedShiftY != 0f) {
+                scheduleNextFrame()
+            }
+        }
+    }
 
-                    AnchoredOverlayMode.STEALTH, AnchoredOverlayMode.OFF -> continue
-                }
+    fun resetScrollPrediction(screenHeight: Int) {
+        runOnMain {
+            stopChoreographer()
+            val host = anchoredHostView ?: return@runOnMain
+            if (anchoredChildrenByKey.isEmpty() || host.visibility != View.VISIBLE) return@runOnMain
+            lastScreenHeight = screenHeight
+            val safeTop = dp(52)
+            val safeBottom = (screenHeight - dp(52)).coerceAtLeast(safeTop + dp(60))
+            updateHostClipAndOffsets(host, safeTop, safeBottom)
+            for (entry in anchoredChildrenByKey.values) {
+                applyEntryTransform(entry, safeTop, safeBottom, transientOffsetY = 0f)
+            }
+        }
+    }
 
+    private fun scheduleNextFrame() {
+        if (choreographerPosted) return
+        choreographerPosted = true
+        Choreographer.getInstance().postFrameCallback(frameCallback)
+    }
+
+    private fun stopChoreographer() {
+        if (choreographerPosted) {
+            Choreographer.getInstance().removeFrameCallback(frameCallback)
+            choreographerPosted = false
+        }
+        activeVelocityPxPerMs = 0f
+        currentLeadY = 0f
+        extrapolatedShiftY = 0f
+        lastFrameUptimeMs = 0L
+    }
+
+    private fun updateHostClipAndOffsets(host: FrameLayout, safeTop: Int, safeBottom: Int) {
+        if (!hostOffsetValid) {
+            val loc = IntArray(2)
+            host.getLocationOnScreen(loc)
+            cachedHostOffsetX = loc[0]
+            cachedHostOffsetY = loc[1]
+            hostOffsetValid = true
+        }
+        val clipTop = (safeTop - cachedHostOffsetY).coerceAtLeast(0)
+        val clipBottom = (safeBottom - cachedHostOffsetY).coerceAtLeast(clipTop + 1)
+        val clipRight = host.width.takeIf { it > 0 } ?: context.resources.displayMetrics.widthPixels
+        if (clipTop != lastClipTop || clipBottom != lastClipBottom || clipRight != lastClipRight) {
+            reusableClipRect.set(0, clipTop, clipRight, clipBottom)
+            host.clipBounds = reusableClipRect
+            lastClipTop = clipTop
+            lastClipBottom = clipBottom
+            lastClipRight = clipRight
+        }
+    }
+
+    private fun applyEntryTransform(
+        entry: AnchoredChildEntry,
+        safeTop: Int,
+        safeBottom: Int,
+        transientOffsetY: Float
+    ) {
+        val shiftedTop = (entry.rawTop + transientOffsetY).roundToInt()
+        val shiftedBottom = (entry.rawBottom + transientOffsetY).roundToInt()
+        val visibleTop = shiftedTop.coerceIn(safeTop, safeBottom)
+        val visibleBottom = shiftedBottom.coerceIn(safeTop, safeBottom).coerceAtLeast(visibleTop)
+        val visibleHeight = visibleBottom - visibleTop
+        val rawWidth = (entry.rawRight - entry.rawLeft).coerceAtLeast(0)
+        val rawHeight = (entry.rawBottom - entry.rawTop).coerceAtLeast(0)
+
+        if (visibleHeight < dp(36) || rawWidth < dp(80)) {
+            entry.view.visibility = View.INVISIBLE
+            return
+        }
+
+        when (entry.effectiveMode) {
+            AnchoredOverlayMode.MASK -> {
+                val targetH = (rawHeight - dp(8)).coerceAtLeast(dp(36))
                 entry.view.visibility = View.VISIBLE
-                entry.view.translationX = (targetX - cachedHostOffsetX).toFloat()
-                entry.view.translationY = (targetY - cachedHostOffsetY).toFloat()
-                if (abs(entry.width - targetW) >= 2 || abs(entry.height - targetH) >= 2) {
-                    entry.width = targetW
-                    entry.height = targetH
-                    entry.view.layoutParams = FrameLayout.LayoutParams(
-                        targetW,
-                        targetH,
-                        Gravity.TOP or Gravity.START
-                    )
+                entry.view.translationX = (entry.rawLeft + dp(6) - cachedHostOffsetX).toFloat()
+                entry.view.translationY = (entry.rawTop + dp(4) - cachedHostOffsetY).toFloat() + transientOffsetY
+                entry.innerContent?.let { inner ->
+                    val rawCenterY = (shiftedTop + shiftedBottom) * 0.5f
+                    val visCenterY = (visibleTop + visibleBottom) * 0.5f
+                    val maxInnerShift = ((targetH - dp(52)).coerceAtLeast(0)) * 0.5f
+                    inner.translationY = (visCenterY - rawCenterY).coerceIn(-maxInnerShift, maxInnerShift)
                 }
             }
+
+            AnchoredOverlayMode.BADGE -> {
+                val targetW = dp(148).coerceAtMost(rawWidth - dp(12)).coerceAtLeast(dp(96))
+                val badgeX = (entry.rawRight - targetW - dp(8)).coerceAtLeast(entry.rawLeft + dp(4))
+                val exactTop = entry.rawTop.toFloat() + transientOffsetY
+                val badgeY = exactTop.coerceAtLeast(safeTop.toFloat()) + dp(8).toFloat()
+                entry.view.visibility = View.VISIBLE
+                entry.view.translationX = (badgeX - cachedHostOffsetX).toFloat()
+                entry.view.translationY = badgeY - cachedHostOffsetY.toFloat()
+            }
+
+            AnchoredOverlayMode.STEALTH, AnchoredOverlayMode.OFF -> Unit
         }
     }
 
@@ -449,6 +613,16 @@ class OverlayController(
             clipChildren = false
             clipToPadding = false
             visibility = View.INVISIBLE
+            addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+                val loc = IntArray(2)
+                v.getLocationOnScreen(loc)
+                cachedHostOffsetX = loc[0]
+                cachedHostOffsetY = loc[1]
+                hostOffsetValid = true
+                lastClipTop = -1
+                lastClipBottom = -1
+                lastClipRight = -1
+            }
         }
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -645,15 +819,16 @@ class OverlayController(
         }
     }
 
-    private fun buildAnchoredStealthMaskView(verdict: FilterVerdict, isZh: Boolean): View {
+    private fun buildAnchoredStealthMaskView(verdict: FilterVerdict, isZh: Boolean): Pair<View, View> {
         val shortLabel = verdict.category.localizedShortLabel(isZh)
-        return FrameLayout(context).apply {
+        lateinit var column: LinearLayout
+        val frame = FrameLayout(context).apply {
             background = GradientDrawable().apply {
                 cornerRadius = dp(12).toFloat()
                 setColor(0xEC1B1F27.toInt())
                 setStroke(dp(1), 0x44808694)
             }
-            val column = LinearLayout(context).apply {
+            column = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
                 setPadding(dp(14), dp(8), dp(14), dp(8))
@@ -692,19 +867,21 @@ class OverlayController(
             }
             addView(column)
         }
+        return frame to column
     }
 
-    private fun buildAnchoredMaskView(verdict: FilterVerdict, isZh: Boolean): View {
+    private fun buildAnchoredMaskView(verdict: FilterVerdict, isZh: Boolean): Pair<View, View> {
         val accent = verdict.category.accentColorHex.toInt()
         val pct = (verdict.confidence * 100).roundToInt()
         val catLabel = verdict.category.localizedLabel(isZh)
-        return FrameLayout(context).apply {
+        lateinit var column: LinearLayout
+        val frame = FrameLayout(context).apply {
             background = GradientDrawable().apply {
                 cornerRadius = dp(12).toFloat()
                 setColor(0xD6121318.toInt())
                 setStroke(dp(1), applyAlpha(accent, 0x66))
             }
-            val column = LinearLayout(context).apply {
+            column = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
                 setPadding(dp(14), dp(8), dp(14), dp(8))
@@ -740,6 +917,7 @@ class OverlayController(
             )
             addView(column)
         }
+        return frame to column
     }
 
     fun clearAnchoredOverlays() {
@@ -747,6 +925,7 @@ class OverlayController(
     }
 
     private fun clearAnchoredOverlaysInternal() {
+        stopChoreographer()
         val host = anchoredHostView
         val snapshot = ArrayList(anchoredChildrenByKey.values)
         anchoredChildrenByKey.clear()
@@ -764,6 +943,10 @@ class OverlayController(
             clearAnchoredOverlaysInternal()
             removeViewSafely(anchoredHostView)
             anchoredHostView = null
+            hostOffsetValid = false
+            lastClipTop = -1
+            lastClipBottom = -1
+            lastClipRight = -1
             removeViewSafely(topCapsuleView)
             topCapsuleView = null
             removeViewSafely(factCheckCardView)
@@ -807,5 +990,12 @@ class OverlayController(
 
     private fun applyAlpha(color: Int, alpha: Int): Int {
         return Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color))
+    }
+
+    companion object {
+        private const val PIPELINE_LEAD_MS = 14f
+        private const val MAX_LEAD_PX = 36f
+        private const val MAX_EXTRAPOLATED_PX = 64f
+        private const val MOTION_ACTIVE_WINDOW_MS = 46L
     }
 }
