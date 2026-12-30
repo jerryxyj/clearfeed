@@ -10,6 +10,7 @@ import io.github.clearfeed.model.VerdictSource
 import io.github.clearfeed.model.computePostHash
 import io.github.clearfeed.service.AccessibilityPackagePolicy
 import io.github.clearfeed.service.PackageEventDecision
+import io.github.clearfeed.service.SpatialOverlayTracker
 import io.github.clearfeed.service.VerdictMemoryCache
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -127,5 +128,106 @@ class AccessibilityOverlayTrackerTest {
             postIdHash = "deadbeef"
         )
         assertNull(cache.getForPost(unrelated))
+    }
+
+    @Test
+    fun memoryCache_matchesPrefixWhenTrailingLinesAreClipped() {
+        val cache = VerdictMemoryCache()
+        val fullContent = "Sponsored launch event: Try our new developer platform with 50% off for teams worldwide."
+        val fullPost = ExtractedPost(
+            postIdHash = computePostHash(SocialPlatform.X, "@vendor", fullContent),
+            platform = SocialPlatform.X,
+            screenContext = ScreenContext.SINGLE_COLUMN_FEED,
+            author = "@vendor",
+            content = fullContent,
+            bounds = NodeBounds(0, 200, 1080, 900)
+        )
+        val verdict = FilterVerdict(
+            postIdHash = fullPost.postIdHash,
+            category = FilterCategory.HARD_AD,
+            confidence = 0.95f,
+            reason = "品牌推广",
+            source = VerdictSource.L2_LLM,
+            platform = SocialPlatform.X,
+            previewText = fullContent,
+            author = "@vendor"
+        )
+        cache.putVerdict(fullPost, verdict)
+
+        val clippedContent = fullContent.take(28)
+        val clippedPost = fullPost.copy(
+            author = "X 用户",
+            content = clippedContent,
+            postIdHash = computePostHash(SocialPlatform.X, "X 用户", clippedContent)
+        )
+        val hit = cache.getForPost(clippedPost)
+        assertNotNull(hit)
+        assertEquals(clippedPost.postIdHash, hit?.postIdHash)
+        assertEquals(FilterCategory.HARD_AD, hit?.category)
+    }
+
+    @Test
+    fun spatialTracker_tracksUnmatchedSameColumnCardAndSkipsOccupiedOrOffscreen() {
+        val tracker = SpatialOverlayTracker(maxAgeMs = 1400L)
+        val adPost = ExtractedPost(
+            postIdHash = "ad_1",
+            platform = SocialPlatform.XIAOHONGSHU,
+            screenContext = ScreenContext.WATERFALL_GRID,
+            author = "好物种草",
+            content = "超好用精华推荐链接",
+            bounds = NodeBounds(16, 400, 524, 980)
+        )
+        val adVerdict = FilterVerdict(
+            postIdHash = "ad_1",
+            category = FilterCategory.SOFT_AD,
+            confidence = 0.92f,
+            reason = "软广引流",
+            source = VerdictSource.L2_LLM,
+            platform = SocialPlatform.XIAOHONGSHU,
+            previewText = adPost.content,
+            author = adPost.author
+        )
+        // Seed active track
+        val initial = tracker.reconcile(
+            platform = SocialPlatform.XIAOHONGSHU,
+            allExtractedPosts = listOf(adPost),
+            matchedPairs = listOf(adPost to adVerdict),
+            rawCardBounds = listOf(adPost.bounds),
+            screenHeight = 2400,
+            nowMs = 1000L
+        )
+        assertEquals(1, initial.size)
+
+        // Frame 2: ad text scrolled off top, card shifted up by 180px; right column has an organic post
+        val organicRight = ExtractedPost(
+            postIdHash = "org_1",
+            platform = SocialPlatform.XIAOHONGSHU,
+            screenContext = ScreenContext.WATERFALL_GRID,
+            author = "旅行达人",
+            content = "周末海边露营记录",
+            bounds = NodeBounds(556, 320, 1064, 900)
+        )
+        val shiftedLeftCard = NodeBounds(16, 220, 524, 800)
+        val kept = tracker.reconcile(
+            platform = SocialPlatform.XIAOHONGSHU,
+            allExtractedPosts = listOf(organicRight),
+            matchedPairs = emptyList(),
+            rawCardBounds = listOf(shiftedLeftCard, organicRight.bounds),
+            screenHeight = 2400,
+            nowMs = 1100L
+        )
+        assertEquals(1, kept.size)
+        assertEquals(shiftedLeftCard, kept[0].first.bounds)
+
+        // Frame 3: left card is gone, only organic right card remains -> should NOT attach to organic card!
+        val dropped = tracker.reconcile(
+            platform = SocialPlatform.XIAOHONGSHU,
+            allExtractedPosts = listOf(organicRight),
+            matchedPairs = emptyList(),
+            rawCardBounds = listOf(organicRight.bounds),
+            screenHeight = 2400,
+            nowMs = 1200L
+        )
+        assertEquals(0, dropped.size)
     }
 }

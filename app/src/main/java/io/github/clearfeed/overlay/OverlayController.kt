@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.text.TextUtils
@@ -22,20 +23,23 @@ import io.github.clearfeed.model.FactCheckResult
 import io.github.clearfeed.model.FilterCategory
 import io.github.clearfeed.model.FilterVerdict
 import io.github.clearfeed.service.VerdictMemoryCache
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 class OverlayController(
     private val context: Context,
     private val windowManager: WindowManager
 ) {
-    private class AnchoredOverlayEntry(
+    private class AnchoredChildEntry(
         val view: View,
         val styleSignature: String,
-        val params: WindowManager.LayoutParams
+        var width: Int,
+        var height: Int
     )
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val anchoredViewsByKey = LinkedHashMap<String, AnchoredOverlayEntry>()
+    private var anchoredHostView: FrameLayout? = null
+    private val anchoredChildrenByKey = LinkedHashMap<String, AnchoredChildEntry>()
     private var topCapsuleView: View? = null
     private var factCheckCardView: View? = null
 
@@ -264,31 +268,53 @@ class OverlayController(
                 )
             }
 
-            // 1. Remove overlays whose cards are no longer visible
-            val iterator = anchoredViewsByKey.entries.iterator()
+            if (desiredList.isEmpty()) {
+                val host = anchoredHostView
+                if (host != null && anchoredChildrenByKey.isNotEmpty()) {
+                    for (entry in anchoredChildrenByKey.values) {
+                        entry.view.animate().cancel()
+                        host.removeView(entry.view)
+                    }
+                    anchoredChildrenByKey.clear()
+                }
+                host?.visibility = View.INVISIBLE
+                return@runOnMain
+            }
+
+            val host = ensureAnchoredHostView() ?: return@runOnMain
+            host.visibility = View.VISIBLE
+            val hostLoc = IntArray(2)
+            host.getLocationOnScreen(hostLoc)
+
+            // 1. Remove children whose cards are no longer visible
+            val iterator = anchoredChildrenByKey.entries.iterator()
             while (iterator.hasNext()) {
                 val entry = iterator.next()
                 if (entry.key !in desiredKeys) {
-                    removeViewSafely(entry.value.view)
+                    entry.value.view.animate().cancel()
+                    host.removeView(entry.value.view)
                     iterator.remove()
                 }
             }
 
-            // 2. Update existing overlays in place or add newly visible ones
+            // 2. Move existing overlays on GPU RenderNode (0 WindowManager IPC!) or add new ones
             for (desired in desiredList) {
-                val existing = anchoredViewsByKey[desired.key]
+                val localX = (desired.targetX - hostLoc[0]).toFloat()
+                val localY = (desired.targetY - hostLoc[1]).toFloat()
+                val existing = anchoredChildrenByKey[desired.key]
                 if (existing != null && existing.styleSignature == desired.styleSignature) {
-                    val p = existing.params
-                    if (p.x != desired.targetX ||
-                        p.y != desired.targetY ||
-                        p.width != desired.targetWidth ||
-                        p.height != desired.targetHeight
+                    existing.view.translationX = localX
+                    existing.view.translationY = localY
+                    if (abs(existing.width - desired.targetWidth) >= 2 ||
+                        abs(existing.height - desired.targetHeight) >= 2
                     ) {
-                        p.x = desired.targetX
-                        p.y = desired.targetY
-                        p.width = desired.targetWidth
-                        p.height = desired.targetHeight
-                        runCatching { windowManager.updateViewLayout(existing.view, p) }
+                        existing.width = desired.targetWidth
+                        existing.height = desired.targetHeight
+                        existing.view.layoutParams = FrameLayout.LayoutParams(
+                            desired.targetWidth,
+                            desired.targetHeight,
+                            Gravity.TOP or Gravity.START
+                        )
                     }
                     existing.view.animate().cancel()
                     existing.view.alpha = 1f
@@ -296,8 +322,9 @@ class OverlayController(
                 }
 
                 if (existing != null) {
-                    removeViewSafely(existing.view)
-                    anchoredViewsByKey.remove(desired.key)
+                    existing.view.animate().cancel()
+                    host.removeView(existing.view)
+                    anchoredChildrenByKey.remove(desired.key)
                 }
 
                 val overlayView = when {
@@ -307,36 +334,62 @@ class OverlayController(
                     else -> continue
                 }
 
-                val params = WindowManager.LayoutParams(
+                val lp = FrameLayout.LayoutParams(
                     desired.targetWidth,
                     desired.targetHeight,
-                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                        WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-                    PixelFormat.TRANSLUCENT
-                ).apply {
-                    gravity = Gravity.TOP or Gravity.START
-                    x = desired.targetX
-                    y = desired.targetY
+                    Gravity.TOP or Gravity.START
+                )
+                overlayView.translationX = localX
+                overlayView.translationY = localY
+                if (animateNew) {
+                    overlayView.alpha = 0f
+                } else {
+                    overlayView.alpha = 1f
                 }
-
-                runCatching {
-                    windowManager.addView(overlayView, params)
-                    anchoredViewsByKey[desired.key] = AnchoredOverlayEntry(
-                        view = overlayView,
-                        styleSignature = desired.styleSignature,
-                        params = params
-                    )
-                    if (animateNew) {
-                        overlayView.alpha = 0f
-                        overlayView.animate().alpha(1f).setDuration(140L).start()
-                    } else {
-                        overlayView.alpha = 1f
-                    }
+                host.addView(overlayView, lp)
+                anchoredChildrenByKey[desired.key] = AnchoredChildEntry(
+                    view = overlayView,
+                    styleSignature = desired.styleSignature,
+                    width = desired.targetWidth,
+                    height = desired.targetHeight
+                )
+                if (animateNew) {
+                    overlayView.animate().alpha(1f).setDuration(120L).start()
                 }
             }
         }
+    }
+
+    private fun ensureAnchoredHostView(): FrameLayout? {
+        anchoredHostView?.let { return it }
+        val host = FrameLayout(context).apply {
+            setBackgroundColor(Color.TRANSPARENT)
+            clipChildren = false
+            clipToPadding = false
+            visibility = View.INVISIBLE
+        }
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            } else {
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+        return runCatching {
+            windowManager.addView(host, params)
+            anchoredHostView = host
+            host
+        }.getOrNull()
     }
 
     fun showFactCheckLoading() {
@@ -612,12 +665,14 @@ class OverlayController(
     }
 
     private fun clearAnchoredOverlaysInternal() {
-        val snapshot = ArrayList(anchoredViewsByKey.values)
-        anchoredViewsByKey.clear()
+        val host = anchoredHostView
+        val snapshot = ArrayList(anchoredChildrenByKey.values)
+        anchoredChildrenByKey.clear()
         for (entry in snapshot) {
             entry.view.animate().cancel()
-            removeViewSafely(entry.view)
+            host?.removeView(entry.view)
         }
+        host?.visibility = View.INVISIBLE
     }
 
     fun clearAll() {
@@ -625,6 +680,8 @@ class OverlayController(
             mainHandler.removeCallbacks(dismissCapsuleRunnable)
             mainHandler.removeCallbacks(dismissFactCheckRunnable)
             clearAnchoredOverlaysInternal()
+            removeViewSafely(anchoredHostView)
+            anchoredHostView = null
             removeViewSafely(topCapsuleView)
             topCapsuleView = null
             removeViewSafely(factCheckCardView)

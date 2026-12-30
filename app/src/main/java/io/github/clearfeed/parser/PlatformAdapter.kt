@@ -1,6 +1,7 @@
 package io.github.clearfeed.parser
 
 import io.github.clearfeed.model.ExtractedPost
+import io.github.clearfeed.model.NodeBounds
 import io.github.clearfeed.model.SocialPlatform
 import io.github.clearfeed.model.UiNode
 
@@ -12,6 +13,12 @@ interface PlatformAdapter {
         screenWidth: Int,
         screenHeight: Int
     ): List<ExtractedPost>
+
+    fun extractVisibleCardBounds(
+        root: UiNode,
+        screenWidth: Int,
+        screenHeight: Int
+    ): List<NodeBounds> = emptyList()
 }
 
 internal object NodeTextUtils {
@@ -49,6 +56,11 @@ internal object NodeTextUtils {
         walk(node)
         return out
     }
+
+    private val MEDIA_TIMER_REGEX =
+        Regex("^-?\\d{1,2}:\\d{2}(:\\d{2})?(\\s*/\\s*\\d{1,2}:\\d{2}(:\\d{2})?)?$")
+
+    fun isMediaTimerToken(text: String): Boolean = MEDIA_TIMER_REGEX.matches(text.trim())
 
     fun deduplicatePreserveOrder(raw: List<String>): List<String> {
         val seen = HashSet<String>()

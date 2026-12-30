@@ -256,4 +256,56 @@ class PlatformAdaptersTest {
         assertEquals(SocialPlatform.ZHIHU, zhihuPosts[0].platform)
         assertTrue(zhihuPosts[0].hasNativeAdMarker)
     }
+
+    @Test
+    fun adapters_stripVideoCountdownTimersAndExposeRawCardBounds() {
+        fun makeXTree(timer: String): UiNode = UiNode(
+            bounds = NodeBounds(0, 0, 1080, 2400),
+            children = listOf(
+                UiNode(
+                    className = "androidx.recyclerview.widget.RecyclerView",
+                    isScrollable = true,
+                    bounds = NodeBounds(0, 150, 1080, 2250),
+                    children = listOf(
+                        UiNode(
+                            bounds = NodeBounds(0, 300, 1080, 900),
+                            children = listOf(
+                                UiNode(text = "@video_ad", bounds = NodeBounds(140, 320, 400, 360)),
+                                UiNode(text = "Promoted", bounds = NodeBounds(140, 365, 300, 395)),
+                                UiNode(text = "Watch our product demo video now.", bounds = NodeBounds(140, 410, 1000, 470)),
+                                UiNode(text = timer, bounds = NodeBounds(800, 780, 950, 820))
+                            )
+                        )
+                    )
+                )
+            )
+        )
+        val xAdapter = XPlatformAdapter()
+        val p1 = xAdapter.extractVisiblePosts(makeXTree("0:15"), 1080, 2400)
+        val p2 = xAdapter.extractVisiblePosts(makeXTree("0:14"), 1080, 2400)
+        assertEquals(1, p1.size)
+        assertEquals(1, p2.size)
+        assertEquals(p1[0].postIdHash, p2[0].postIdHash)
+        assertFalse(p1[0].content.contains("0:15"))
+
+        val emptyTextXhsRoot = UiNode(
+            bounds = NodeBounds(0, 0, 1080, 2400),
+            children = listOf(
+                UiNode(
+                    className = "androidx.recyclerview.widget.RecyclerView",
+                    isScrollable = true,
+                    bounds = NodeBounds(0, 150, 1080, 2250),
+                    children = listOf(
+                        UiNode(
+                            isClickable = true,
+                            bounds = NodeBounds(16, 200, 524, 500)
+                        )
+                    )
+                )
+            )
+        )
+        val rawBounds = XiaohongshuPlatformAdapter().extractVisibleCardBounds(emptyTextXhsRoot, 1080, 2400)
+        assertEquals(1, rawBounds.size)
+        assertEquals(NodeBounds(16, 200, 524, 500), rawBounds[0])
+    }
 }

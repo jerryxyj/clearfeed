@@ -2,6 +2,11 @@ package io.github.clearfeed.service
 
 import io.github.clearfeed.model.ExtractedPost
 import io.github.clearfeed.model.FilterVerdict
+import io.github.clearfeed.model.NodeBounds
+import io.github.clearfeed.model.SocialPlatform
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
 
 enum class PackageEventDecision {
     PROCESS_TARGET,
@@ -84,6 +89,11 @@ class VerdictMemoryCache(private val maxEntries: Int = 600) {
             return size > maxEntries
         }
     }
+    private val byPrefix = object : LinkedHashMap<String, FilterVerdict>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, FilterVerdict>?): Boolean {
+            return size > maxEntries
+        }
+    }
 
     fun putAll(posts: List<ExtractedPost>, verdicts: Map<String, FilterVerdict>) {
         if (verdicts.isEmpty()) return
@@ -93,6 +103,7 @@ class VerdictMemoryCache(private val maxEntries: Int = 600) {
                 byHash[hash] = verdict
                 val post = postsByHash[hash] ?: continue
                 contentKey(post)?.let { ck -> byContent[ck] = verdict }
+                prefixKey(post)?.let { pk -> byPrefix[pk] = verdict }
             }
         }
     }
@@ -102,6 +113,7 @@ class VerdictMemoryCache(private val maxEntries: Int = 600) {
             byHash[post.postIdHash] = verdict
             byHash[verdict.postIdHash] = verdict
             contentKey(post)?.let { ck -> byContent[ck] = verdict }
+            prefixKey(post)?.let { pk -> byPrefix[pk] = verdict }
         }
     }
 
@@ -109,8 +121,8 @@ class VerdictMemoryCache(private val maxEntries: Int = 600) {
         synchronized(lock) {
             val exact = byHash[post.postIdHash]
             if (exact != null) return exact
-            val ck = contentKey(post) ?: return null
-            val byText = byContent[ck] ?: return null
+            val ck = contentKey(post)
+            val byText = ck?.let { byContent[it] } ?: prefixKey(post)?.let { byPrefix[it] } ?: return null
             return if (byText.postIdHash == post.postIdHash) {
                 byText
             } else {
@@ -123,6 +135,7 @@ class VerdictMemoryCache(private val maxEntries: Int = 600) {
         synchronized(lock) {
             byHash.clear()
             byContent.clear()
+            byPrefix.clear()
         }
     }
 
@@ -139,8 +152,131 @@ class VerdictMemoryCache(private val maxEntries: Int = 600) {
             return "${post.platform.name}|$norm"
         }
 
+        fun prefixKey(post: ExtractedPost): String? {
+            val norm = normalizedContent(post.content)
+            if (norm.length < 12) return null
+            return "${post.platform.name}|${norm.take(28).trim()}"
+        }
+
         fun stableOverlayKey(post: ExtractedPost): String {
             return contentKey(post) ?: "${post.platform.name}|${post.postIdHash}"
         }
+    }
+}
+
+class SpatialOverlayTracker(private val maxAgeMs: Long = 1400L) {
+    private class ActiveTrack(
+        val key: String,
+        val platform: SocialPlatform,
+        val post: ExtractedPost,
+        val verdict: FilterVerdict,
+        var bounds: NodeBounds,
+        var updatedAtMs: Long
+    )
+
+    private val lock = Any()
+    private val tracksByKey = LinkedHashMap<String, ActiveTrack>()
+
+    fun reconcile(
+        platform: SocialPlatform,
+        allExtractedPosts: List<ExtractedPost>,
+        matchedPairs: List<Pair<ExtractedPost, FilterVerdict>>,
+        rawCardBounds: List<NodeBounds>,
+        screenHeight: Int,
+        nowMs: Long = System.currentTimeMillis()
+    ): List<Pair<ExtractedPost, FilterVerdict>> {
+        synchronized(lock) {
+            val activeIterator = tracksByKey.entries.iterator()
+            while (activeIterator.hasNext()) {
+                val track = activeIterator.next().value
+                if (track.platform != platform || nowMs - track.updatedAtMs > maxAgeMs) {
+                    activeIterator.remove()
+                }
+            }
+
+            val activeMatchedKeys = HashSet<String>(matchedPairs.size)
+            for ((post, _) in matchedPairs) {
+                activeMatchedKeys.add(VerdictMemoryCache.stableOverlayKey(post))
+            }
+
+            val occupied = BooleanArray(rawCardBounds.size)
+            for (post in allExtractedPosts) {
+                for (i in rawCardBounds.indices) {
+                    if (!occupied[i] && isSameCardBounds(post.bounds, rawCardBounds[i])) {
+                        occupied[i] = true
+                    }
+                }
+            }
+
+            val result = ArrayList<Pair<ExtractedPost, FilterVerdict>>(matchedPairs.size + tracksByKey.size)
+            result.addAll(matchedPairs)
+
+            val maxVerticalShift = (screenHeight * 0.30f).toInt().coerceAtLeast(160)
+            val staleIterator = tracksByKey.entries.iterator()
+            while (staleIterator.hasNext()) {
+                val entry = staleIterator.next()
+                val track = entry.value
+                if (track.key in activeMatchedKeys || !track.verdict.category.isFlagged) continue
+
+                var bestIndex = -1
+                var bestShift = Int.MAX_VALUE
+                for (i in rawCardBounds.indices) {
+                    if (occupied[i]) continue
+                    val candidate = rawCardBounds[i]
+                    if (abs(candidate.left - track.bounds.left) > 36 ||
+                        abs(candidate.right - track.bounds.right) > 36
+                    ) {
+                        continue
+                    }
+                    val dyTop = abs(candidate.top - track.bounds.top)
+                    val dyBottom = abs(candidate.bottom - track.bounds.bottom)
+                    val shift = min(dyTop, dyBottom)
+                    if (shift <= maxVerticalShift && shift < bestShift) {
+                        bestShift = shift
+                        bestIndex = i
+                    }
+                }
+
+                if (bestIndex >= 0) {
+                    val matchedBounds = rawCardBounds[bestIndex]
+                    occupied[bestIndex] = true
+                    track.bounds = matchedBounds
+                    track.updatedAtMs = nowMs
+                    result.add(track.post.copy(bounds = matchedBounds) to track.verdict)
+                } else {
+                    staleIterator.remove()
+                }
+            }
+
+            for ((post, verdict) in matchedPairs) {
+                if (!verdict.category.isFlagged) continue
+                val key = VerdictMemoryCache.stableOverlayKey(post)
+                tracksByKey[key] = ActiveTrack(
+                    key = key,
+                    platform = platform,
+                    post = post,
+                    verdict = verdict,
+                    bounds = post.bounds,
+                    updatedAtMs = nowMs
+                )
+            }
+
+            return result
+        }
+    }
+
+    fun clear() {
+        synchronized(lock) {
+            tracksByKey.clear()
+        }
+    }
+
+    private fun isSameCardBounds(a: NodeBounds, b: NodeBounds): Boolean {
+        val xOverlap = min(a.right, b.right) - max(a.left, b.left)
+        val yOverlap = min(a.bottom, b.bottom) - max(a.top, b.top)
+        if (xOverlap <= 0 || yOverlap <= 0) return false
+        val minW = min(a.width, b.width).coerceAtLeast(1)
+        val minH = min(a.height, b.height).coerceAtLeast(1)
+        return xOverlap >= minW * 0.60 && yOverlap >= minH * 0.55
     }
 }
