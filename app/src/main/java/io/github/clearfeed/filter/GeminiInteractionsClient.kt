@@ -56,7 +56,7 @@ class GeminiInteractionsClient(
             put("system_instruction", PromptTemplates.buildScreeningSystemInstruction(settings))
             put("input", PromptTemplates.buildBatchInputJson(posts, isZh))
             putJsonObject("generation_config") {
-                put("max_output_tokens", 700)
+                put("max_output_tokens", 2048)
                 if (!settings.geminiFastModel.contains("flash-lite", ignoreCase = true)) {
                     put("thinking_level", "low")
                 }
@@ -126,7 +126,7 @@ class GeminiInteractionsClient(
             put("system_instruction", PromptTemplates.buildScreeningSystemInstruction(settings))
             put("input", inputArray)
             putJsonObject("generation_config") {
-                put("max_output_tokens", 350)
+                put("max_output_tokens", 1024)
                 if (!settings.geminiFastModel.contains("flash-lite", ignoreCase = true)) {
                     put("thinking_level", "low")
                 }
@@ -180,7 +180,10 @@ class GeminiInteractionsClient(
                 }
             }
             putJsonObject("generation_config") {
-                put("max_output_tokens", 500)
+                put("max_output_tokens", 2048)
+                if (!settings.geminiFactCheckModel.contains("flash-lite", ignoreCase = true)) {
+                    put("thinking_level", "low")
+                }
             }
             put("response_format", buildFactCheckSchema())
         }

@@ -10,6 +10,8 @@ object AccessibilityNodeMapper {
     const val DEFAULT_MAX_NODES = 1400
     const val FAST_SCROLL_MAX_DEPTH = 16
     const val FAST_SCROLL_MAX_NODES = 560
+    const val SCROLL_SOURCE_MAX_DEPTH = 10
+    const val SCROLL_SOURCE_MAX_NODES = 220
     private const val MAX_CHILDREN_PER_NODE = 64
 
     fun mapTree(

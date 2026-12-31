@@ -7,7 +7,11 @@ import io.github.clearfeed.model.FactCheckResult
 import io.github.clearfeed.model.FilterCategory
 import io.github.clearfeed.model.FilterVerdict
 import io.github.clearfeed.model.LlmProvider
+import io.github.clearfeed.model.TokenUsage
 import io.github.clearfeed.model.VerdictSource
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 
 data class PipelineResult(
     val verdicts: Map<String, FilterVerdict>,
@@ -91,15 +95,10 @@ class FilterPipeline(
 
         val client = activeClient(settings)
         var lastError: String? = null
-        var llmCount = 0
+        val chunks = pendingForLlm.chunked(BATCH_SIZE)
+        val llmCount = pendingForLlm.size
 
-        for (chunk in pendingForLlm.chunked(BATCH_SIZE)) {
-            llmCount += chunk.size
-            val result = client.classifyBatch(
-                posts = chunk,
-                settings = settings,
-                onUsage = { usage -> verdictStore.recordTokenUsage(usage) }
-            )
+        fun applyChunkOutcome(result: Result<List<FilterVerdict>>) {
             result.onSuccess { verdicts ->
                 if (verdicts.isNotEmpty()) {
                     verdictStore.putAll(verdicts)
@@ -117,6 +116,33 @@ class FilterPipeline(
                 }
             }.onFailure { err ->
                 lastError = err.message ?: "LLM request failed"
+            }
+        }
+
+        if (chunks.size == 1) {
+            val result = client.classifyBatch(
+                posts = chunks[0],
+                settings = settings,
+                onUsage = { usage -> verdictStore.recordTokenUsage(usage) }
+            )
+            applyChunkOutcome(result)
+        } else {
+            val outcomes = coroutineScope {
+                chunks.map { chunk ->
+                    async {
+                        val usages = ArrayList<TokenUsage>(1)
+                        val res = client.classifyBatch(
+                            posts = chunk,
+                            settings = settings,
+                            onUsage = { usage -> usages.add(usage) }
+                        )
+                        res to usages
+                    }
+                }.awaitAll()
+            }
+            for ((res, usages) in outcomes) {
+                usages.forEach { verdictStore.recordTokenUsage(it) }
+                applyChunkOutcome(res)
             }
         }
 

@@ -313,4 +313,29 @@ class FilterPipelineTest {
         assertTrue(store.isAuthorBlocked(SocialPlatform.XIAOHONGSHU, "医美推荐官"))
         assertEquals(VerdictSource.CACHE, store.get("img1")?.source)
     }
+
+    @Test
+    fun evaluatePosts_processesMultipleChunksAndPreservesAllVerdicts() = runTest {
+        val store = FakeVerdictStore()
+        val fakeLlm = FakeLlmClient()
+        val pipeline = FilterPipeline(store, geminiClient = fakeLlm, openAiClient = fakeLlm)
+        val settings = AppSettings(geminiApiKey = "key-123")
+
+        val posts = (1..8).map { i ->
+            ExtractedPost(
+                postIdHash = "batch_$i",
+                platform = SocialPlatform.XIAOHONGSHU,
+                screenContext = ScreenContext.WATERFALL_GRID,
+                author = "博主$i",
+                content = "测试批量并行分类内容第 $i 条",
+                bounds = NodeBounds(0, 0, 500, 600)
+            )
+        }
+
+        val res = pipeline.evaluatePosts(posts, settings)
+        assertEquals(2, fakeLlm.batchCalls)
+        assertEquals(8, res.llmCalledCount)
+        assertEquals(8, res.verdicts.size)
+        assertEquals(2, store.getUsageStats().totalRequests)
+    }
 }

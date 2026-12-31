@@ -383,4 +383,77 @@ class AccessibilityOverlayTrackerTest {
         assertEquals(-50, spatial.lastObservedShiftPx)
         assertEquals(16L, spatial.lastObservedDtMs)
     }
+
+    @Test
+    fun spatialTracker_doesNotStealNewlyEnteringCardBelowScrolledOffAd() {
+        val spatial = SpatialOverlayTracker()
+        val adPost = ExtractedPost(
+            postIdHash = "departing_ad",
+            platform = SocialPlatform.XIAOHONGSHU,
+            screenContext = ScreenContext.WATERFALL_GRID,
+            author = "品牌方",
+            content = "即将滑出顶部的广告卡片测试",
+            bounds = NodeBounds(16, -450, 524, 150)
+        )
+        val verdict = FilterVerdict(
+            postIdHash = "departing_ad",
+            category = FilterCategory.HARD_AD,
+            confidence = 0.95f,
+            reason = "硬广",
+            source = VerdictSource.L1_LOCAL_RULE,
+            platform = SocialPlatform.XIAOHONGSHU,
+            previewText = adPost.content,
+            author = adPost.author
+        )
+        spatial.reconcile(
+            platform = SocialPlatform.XIAOHONGSHU,
+            allExtractedPosts = listOf(adPost),
+            matchedPairs = listOf(adPost to verdict),
+            rawCardBounds = listOf(adPost.bounds),
+            screenHeight = 2400,
+            nowMs = 1000L
+        )
+
+        // Adjacent organic card enters right below in the same column (no overlap, jump 620px)
+        val nextOrganicBounds = NodeBounds(16, 170, 524, 770)
+        val kept = spatial.reconcile(
+            platform = SocialPlatform.XIAOHONGSHU,
+            allExtractedPosts = emptyList(),
+            matchedPairs = emptyList(),
+            rawCardBounds = listOf(nextOrganicBounds),
+            screenHeight = 2400,
+            nowMs = 1020L
+        )
+        assertEquals(0, kept.size)
+    }
+
+    @Test
+    fun scrollDeltaTracker_usesEventTimeMsAndComputesDynamicLeadMs() {
+        val tracker = ScrollDeltaTracker()
+        // Arrival is delayed by 8ms behind eventTimeMs; consecutive eventTime delta is 10ms
+        tracker.onScrollEvent(
+            scrollDeltaX = 0,
+            scrollDeltaY = 40,
+            scrollY = 100,
+            maxScrollY = 5000,
+            className = "androidx.recyclerview.widget.RecyclerView",
+            screenHeight = 2400,
+            nowMs = 1008L,
+            eventTimeMs = 1000L
+        )
+        tracker.onScrollEvent(
+            scrollDeltaX = 0,
+            scrollDeltaY = 40,
+            scrollY = 140,
+            maxScrollY = 5000,
+            className = "androidx.recyclerview.widget.RecyclerView",
+            screenHeight = 2400,
+            nowMs = 1018L,
+            eventTimeMs = 1010L
+        )
+        assertEquals(8L, tracker.lastDeliveryLagMs)
+        assertEquals(19f, tracker.recommendedLeadMs(), 0.01f)
+        // Velocity should be close to -40 / 10 = -4.0 px/ms (unaffected by arrival lag)
+        assertEquals(-3.8f, tracker.currentVelocityPxPerMs(nowMs = 1020L), 0.35f)
+    }
 }

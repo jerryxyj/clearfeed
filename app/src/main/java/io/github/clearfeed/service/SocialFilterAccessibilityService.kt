@@ -5,6 +5,7 @@ import android.accessibilityservice.GestureDescription
 import android.graphics.Bitmap
 import android.graphics.Path
 import android.os.Build
+import android.os.SystemClock
 import android.view.Display
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
@@ -45,6 +46,7 @@ import java.io.ByteArrayOutputStream
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import kotlin.math.abs
 
 class SocialFilterAccessibilityService : AccessibilityService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -69,15 +71,25 @@ class SocialFilterAccessibilityService : AccessibilityService() {
     private var postScrollSnapJob: Job? = null
     private var refreshWatchdogJob: Job? = null
     private var lastScanFinishedAtMs: Long = 0L
+    private var lastScanDispatchedAtMs: Long = 0L
     private var lastScrollTrackAtMs: Long = 0L
     @Volatile
     private var pendingScrollTrack: Boolean = false
+    @Volatile
+    private var activeScrollTrackIntervalMs: Long = FALLBACK_SCROLL_TRACK_INTERVAL_MS
+    @Volatile
+    private var lastDirectDeltaScrollAtMs: Long = 0L
+    @Volatile
+    private var lastValidExtraction: ExtractionResult? = null
+    private val scrollSourceLock = Any()
+    private var latestScrollSource: AccessibilityNodeInfo? = null
     private var consecutiveEmptyExtractions: Int = 0
     private val memoryCache = VerdictMemoryCache()
     private val spatialTracker = SpatialOverlayTracker()
     private val scrollDeltaTracker = ScrollDeltaTracker()
     private val localRuleFilter = LocalRuleFilter()
     private val inFlightHashes = Collections.synchronizedSet(HashSet<String>())
+    private val inFlightOverlayKeys = Collections.synchronizedSet(HashSet<String>())
     private val llmRetryCounts = ConcurrentHashMap<String, Int>()
     private var lastAutoSwipeTimeMs: Long = 0L
     private var lastTopCapsulePostHash: String = ""
@@ -131,6 +143,8 @@ class SocialFilterAccessibilityService : AccessibilityService() {
             PackageEventDecision.CLEAR_ON_APP_EXIT -> {
                 activePackage = ""
                 pendingScrollTrack = false
+                lastValidExtraction = null
+                replaceLatestScrollSource(null)
                 scanJob?.cancel()
                 scrollTrackJob?.cancel()
                 postScrollSnapJob?.cancel()
@@ -147,6 +161,8 @@ class SocialFilterAccessibilityService : AccessibilityService() {
                 if (activePackage != pkg) {
                     activePackage = pkg
                     pendingScrollTrack = false
+                    lastValidExtraction = null
+                    replaceLatestScrollSource(null)
                     postScrollSnapJob?.cancel()
                     refreshWatchdogJob?.cancel()
                     spatialTracker.clear()
@@ -159,32 +175,48 @@ class SocialFilterAccessibilityService : AccessibilityService() {
                     AccessibilityEvent.TYPE_VIEW_SCROLLED -> {
                         // Instant 0.05ms GPU shift directly from scrollDeltaY (zero Binder IPC!)
                         val screenH = resources.displayMetrics.heightPixels
+                        val uptimeNow = SystemClock.uptimeMillis()
+                        val evTime = event.eventTime.takeIf { it in 1L..uptimeNow } ?: uptimeNow
                         val dy = scrollDeltaTracker.onScrollEvent(
                             scrollDeltaX = event.scrollDeltaX,
                             scrollDeltaY = event.scrollDeltaY,
                             scrollY = event.scrollY,
                             maxScrollY = event.maxScrollY,
                             className = event.className?.toString().orEmpty(),
-                            screenHeight = screenH
+                            screenHeight = screenH,
+                            nowMs = uptimeNow,
+                            eventTimeMs = evTime
                         )
-                        val vel = scrollDeltaTracker.currentVelocityPxPerMs()
+                        val vel = scrollDeltaTracker.currentVelocityPxPerMs(nowMs = uptimeNow)
+                        val leadMs = scrollDeltaTracker.recommendedLeadMs()
                         if (dy != 0) {
+                            lastDirectDeltaScrollAtMs = System.currentTimeMillis()
                             spatialTracker.shiftActiveTracks(dy)
-                            overlayController.applyVerticalScrollDelta(dy, vel, screenH)
-                        } else if (vel != 0f) {
-                            overlayController.onMeasuredScrollVelocity(vel, screenH)
+                            overlayController.applyVerticalScrollDelta(dy, vel, leadMs, screenH)
+                            scheduleLiveScrollTrack(targetAdapter, pkg, intervalMs = DIRECT_DELTA_DISCOVERY_INTERVAL_MS)
+                        } else {
+                            runCatching { event.source }.getOrNull()?.let { replaceLatestScrollSource(it) }
+                            if (vel != 0f) {
+                                overlayController.onMeasuredScrollVelocity(vel, screenH)
+                            }
+                            scheduleLiveScrollTrack(targetAdapter, pkg, intervalMs = FALLBACK_SCROLL_TRACK_INTERVAL_MS)
                         }
-                        scheduleLiveScrollTrack(targetAdapter, pkg)
                         postScrollSnapJob?.cancel()
                         postScrollSnapJob = serviceScope.launch {
                             delay(POST_SCROLL_SNAP_MS)
                             if (activePackage == pkg) {
                                 scrollDeltaTracker.stopVelocity()
                                 overlayController.resetScrollPrediction(resources.displayMetrics.heightPixels)
-                                performLiveScrollTrack(targetAdapter, pkg, settingsRepo.getCurrent(), fastScroll = false)
+                                performLiveScrollTrack(
+                                    targetAdapter,
+                                    pkg,
+                                    settingsRepo.getCurrent(),
+                                    fastScroll = false,
+                                    snapToExact = true
+                                )
                             }
                         }
-                        scheduleScan(targetAdapter, pkg, settings, forceReset = true)
+                        scheduleScrollScan(targetAdapter, pkg, settings, vel)
                         scheduleRefreshWatchdog(targetAdapter, pkg)
                     }
 
@@ -258,6 +290,26 @@ class SocialFilterAccessibilityService : AccessibilityService() {
         return null
     }
 
+    private fun replaceLatestScrollSource(newNode: AccessibilityNodeInfo?) {
+        val previous: AccessibilityNodeInfo?
+        synchronized(scrollSourceLock) {
+            previous = latestScrollSource
+            latestScrollSource = newNode
+        }
+        if (previous != null && previous !== newNode) {
+            @Suppress("DEPRECATION")
+            runCatching { previous.recycle() }
+        }
+    }
+
+    private fun takeLatestScrollSource(): AccessibilityNodeInfo? {
+        synchronized(scrollSourceLock) {
+            val node = latestScrollSource
+            latestScrollSource = null
+            return node
+        }
+    }
+
     private fun extractPostsForPackage(
         adapter: PlatformAdapter,
         pkg: String,
@@ -267,6 +319,41 @@ class SocialFilterAccessibilityService : AccessibilityService() {
         val metrics = resources.displayMetrics
         val shiftBefore = scrollDeltaTracker.cumulativeShiftY
         val snapshotAtMs = System.currentTimeMillis()
+
+        if (fastScroll) {
+            val scrollSrc = takeLatestScrollSource()
+            if (scrollSrc != null) {
+                val srcRoot = try {
+                    AccessibilityNodeMapper.mapTree(
+                        scrollSrc,
+                        maxNodes = AccessibilityNodeMapper.SCROLL_SOURCE_MAX_NODES,
+                        maxDepth = AccessibilityNodeMapper.SCROLL_SOURCE_MAX_DEPTH
+                    )
+                } finally {
+                    @Suppress("DEPRECATION")
+                    runCatching { scrollSrc.recycle() }
+                }
+                if (srcRoot != null) {
+                    val srcPosts = adapter.extractVisiblePosts(srcRoot, metrics.widthPixels, metrics.heightPixels)
+                    val srcCardBounds = adapter.extractVisibleCardBounds(srcRoot, metrics.widthPixels, metrics.heightPixels)
+                    if (srcPosts.isNotEmpty() || srcCardBounds.isNotEmpty()) {
+                        val srcRes = ExtractionResult(
+                            posts = srcPosts,
+                            cardBounds = srcCardBounds,
+                            screenHeight = metrics.heightPixels,
+                            windowAvailable = true,
+                            snapshotShiftY = shiftBefore,
+                            snapshotAtMs = snapshotAtMs
+                        )
+                        if (srcPosts.isNotEmpty()) {
+                            lastValidExtraction = srcRes
+                        }
+                        return srcRes
+                    }
+                }
+            }
+        }
+
         val rootInfo = resolveTargetWindowRoot(pkg)
             ?: return ExtractionResult(
                 emptyList(),
@@ -296,7 +383,7 @@ class SocialFilterAccessibilityService : AccessibilityService() {
         )
         val posts = adapter.extractVisiblePosts(uiRoot, metrics.widthPixels, metrics.heightPixels)
         val cardBounds = adapter.extractVisibleCardBounds(uiRoot, metrics.widthPixels, metrics.heightPixels)
-        return ExtractionResult(
+        val result = ExtractionResult(
             posts = posts,
             cardBounds = cardBounds,
             screenHeight = metrics.heightPixels,
@@ -304,6 +391,10 @@ class SocialFilterAccessibilityService : AccessibilityService() {
             snapshotShiftY = shiftBefore,
             snapshotAtMs = snapshotAtMs
         )
+        if (posts.isNotEmpty()) {
+            lastValidExtraction = result
+        }
+        return result
     }
 
     private fun ExtractionResult.compensatedToCurrentScroll(): ExtractionResult {
@@ -329,19 +420,33 @@ class SocialFilterAccessibilityService : AccessibilityService() {
 
     private fun scheduleLiveScrollTrack(
         adapter: PlatformAdapter,
-        pkg: String
+        pkg: String,
+        intervalMs: Long
     ) {
+        activeScrollTrackIntervalMs = if (pendingScrollTrack) {
+            minOf(activeScrollTrackIntervalMs, intervalMs)
+        } else {
+            intervalMs
+        }
         pendingScrollTrack = true
         if (scrollTrackJob?.isActive == true) return
         scrollTrackJob = serviceScope.launch {
             while (pendingScrollTrack && activePackage == pkg) {
+                val interval = activeScrollTrackIntervalMs
                 val elapsed = System.currentTimeMillis() - lastScrollTrackAtMs
-                val waitMs = if (elapsed >= SCROLL_TRACK_INTERVAL_MS) 0L else (SCROLL_TRACK_INTERVAL_MS - elapsed).coerceAtLeast(1L)
+                val waitMs = if (elapsed >= interval) 0L else (interval - elapsed).coerceAtLeast(1L)
                 if (waitMs > 0L) delay(waitMs)
                 if (activePackage != pkg) break
                 pendingScrollTrack = false
+                activeScrollTrackIntervalMs = DIRECT_DELTA_DISCOVERY_INTERVAL_MS
                 lastScrollTrackAtMs = System.currentTimeMillis()
-                performLiveScrollTrack(adapter, pkg, settingsRepo.getCurrent(), fastScroll = true)
+                performLiveScrollTrack(
+                    adapter,
+                    pkg,
+                    settingsRepo.getCurrent(),
+                    fastScroll = true,
+                    snapToExact = false
+                )
             }
         }
     }
@@ -350,31 +455,20 @@ class SocialFilterAccessibilityService : AccessibilityService() {
         adapter: PlatformAdapter,
         pkg: String,
         settings: AppSettings,
-        fastScroll: Boolean
+        fastScroll: Boolean,
+        snapToExact: Boolean
     ) {
-        val rawExtraction = withContext(treeReadDispatcher) {
-            extractPostsForPackage(adapter, pkg, refreshRoot = false, fastScroll = fastScroll)
-        }
-        if (activePackage != pkg || !rawExtraction.windowAvailable) return
-        val extraction = rawExtraction.compensatedToCurrentScroll()
-        if (extraction.posts.isEmpty()) {
-            return
-        }
+        val loaded = withContext(treeReadDispatcher) {
+            val raw = extractPostsForPackage(adapter, pkg, refreshRoot = false, fastScroll = fastScroll)
+            if (!raw.windowAvailable) return@withContext null
+            val comp = raw.compensatedToCurrentScroll()
+            if (comp.posts.isEmpty()) return@withContext null
+            val (instant, _) = resolveInstantWithMemory(comp.posts, settings)
+            comp to instant
+        } ?: return
+        if (activePackage != pkg) return
+        val (extraction, fastVerdicts) = loaded
         consecutiveEmptyExtractions = 0
-
-        val fastVerdicts = LinkedHashMap<String, FilterVerdict>()
-        for (post in extraction.posts) {
-            val cached = memoryCache.getForPost(post)
-            if (cached != null) {
-                fastVerdicts[post.postIdHash] = cached
-                continue
-            }
-            val local = localRuleFilter.evaluate(post, settings)
-            if (local != null) {
-                memoryCache.putVerdict(post, local)
-                fastVerdicts[post.postIdHash] = local
-            }
-        }
 
         val paired = extraction.posts.mapNotNull { post ->
             val v = fastVerdicts[post.postIdHash] ?: return@mapNotNull null
@@ -405,8 +499,26 @@ class SocialFilterAccessibilityService : AccessibilityService() {
             items = reconciled,
             settings = settings,
             screenHeight = extraction.screenHeight,
-            animateNew = false
+            animateNew = false,
+            snapToExact = snapToExact
         )
+    }
+
+    private fun scheduleScrollScan(
+        adapter: PlatformAdapter,
+        pkg: String,
+        settings: AppSettings,
+        velocityPxPerMs: Float
+    ) {
+        val now = System.currentTimeMillis()
+        if (scanJob?.isActive == true &&
+            (now - lastScanDispatchedAtMs) >= MAX_SCROLL_SCAN_STARVATION_MS &&
+            abs(velocityPxPerMs) <= 2.4f
+        ) {
+            // Allow mid-scroll LLM batch to dispatch instead of starving indefinitely on long flings
+            return
+        }
+        scheduleScan(adapter, pkg, settings, forceReset = true)
     }
 
     private fun scheduleRefreshWatchdog(
@@ -474,13 +586,21 @@ class SocialFilterAccessibilityService : AccessibilityService() {
         settings: AppSettings,
         refreshRoot: Boolean
     ) {
-        val rawExtraction = withContext(treeReadDispatcher) {
-            extractPostsForPackage(adapter, pkg, refreshRoot = refreshRoot)
+        lastScanDispatchedAtMs = System.currentTimeMillis()
+        val stage1 = withContext(treeReadDispatcher) {
+            val rawExtraction = extractPostsForPackage(adapter, pkg, refreshRoot = refreshRoot)
+            if (!rawExtraction.windowAvailable) return@withContext null
+            val extraction = rawExtraction.compensatedToCurrentScroll()
+            if (extraction.posts.isEmpty()) {
+                return@withContext Triple(extraction, emptyMap<String, FilterVerdict>(), emptyList<ExtractedPost>())
+            }
+            val (instant, pending) = resolveInstantWithMemory(extraction.posts, settings)
+            Triple(extraction, instant, pending)
         }
         lastScanFinishedAtMs = System.currentTimeMillis()
-        if (activePackage != pkg || !rawExtraction.windowAvailable) return
+        if (activePackage != pkg || stage1 == null) return
 
-        val extraction = rawExtraction.compensatedToCurrentScroll()
+        val (extraction, instantVerdicts, pendingForLlm) = stage1
         val posts = extraction.posts
         val screenHeight = extraction.screenHeight
         if (posts.isEmpty()) {
@@ -491,10 +611,6 @@ class SocialFilterAccessibilityService : AccessibilityService() {
             return
         }
         consecutiveEmptyExtractions = 0
-
-        // Stage 1: instant memory + SQLite cache + L1 rule evaluation
-        val (instantVerdicts, pendingForLlm) = resolveInstantWithMemory(posts, settings)
-        if (activePackage != pkg) return
 
         renderOverlays(
             platform = adapter.platform,
@@ -526,8 +642,21 @@ class SocialFilterAccessibilityService : AccessibilityService() {
         }
 
         // Stage 3: batched L2 LLM evaluation on uncached posts.
-        // Launch on serviceScope (NOT child of scanJob) so UI refreshes never cancel in-flight LLM calls!
-        val toQuery = pendingForLlm.filter { inFlightHashes.add(it.postIdHash) }
+        // Deduplicate by both postIdHash and stableOverlayKey so scrolling cards don't double-bill!
+        val addedHashes = ArrayList<String>()
+        val addedKeys = ArrayList<String>()
+        val toQuery = pendingForLlm.filter { post ->
+            if (memoryCache.getForPost(post) != null) return@filter false
+            if (!inFlightHashes.add(post.postIdHash)) return@filter false
+            val overlayKey = VerdictMemoryCache.stableOverlayKey(post)
+            if (!inFlightOverlayKeys.add(overlayKey)) {
+                inFlightHashes.remove(post.postIdHash)
+                return@filter false
+            }
+            addedHashes.add(post.postIdHash)
+            addedKeys.add(overlayKey)
+            true
+        }
         if (toQuery.isNotEmpty() && settings.hasActiveApiKey()) {
             serviceScope.launch(Dispatchers.IO) {
                 try {
@@ -542,24 +671,25 @@ class SocialFilterAccessibilityService : AccessibilityService() {
                     launch(Dispatchers.Main.immediate) {
                         if (activePackage != pkg) return@launch
                         val latestSettings = settingsRepo.getCurrent()
-                        val latestRaw = withContext(treeReadDispatcher) {
-                            extractPostsForPackage(adapter, pkg, refreshRoot = true)
-                        }
-                        if (activePackage != pkg) return@launch
-                        val latestExtraction = latestRaw.compensatedToCurrentScroll()
-                        if (latestExtraction.windowAvailable && latestExtraction.posts.isNotEmpty()) {
-                            consecutiveEmptyExtractions = 0
-                            val (latestInstant, _) = resolveInstantWithMemory(latestExtraction.posts, latestSettings)
+
+                        // 0ms immediate paint from latest cached extraction + RAM memoryCache
+                        val quickComp = lastValidExtraction?.compensatedToCurrentScroll()
+                        if (quickComp != null && quickComp.posts.isNotEmpty()) {
+                            val quickVerdicts = LinkedHashMap<String, FilterVerdict>()
+                            for (p in quickComp.posts) {
+                                memoryCache.getForPost(p)?.let { quickVerdicts[p.postIdHash] = it }
+                                    ?: merged[p.postIdHash]?.let { quickVerdicts[p.postIdHash] = it }
+                            }
                             renderOverlays(
                                 platform = adapter.platform,
-                                posts = latestExtraction.posts,
-                                verdicts = latestInstant,
+                                posts = quickComp.posts,
+                                verdicts = quickVerdicts,
                                 settings = latestSettings,
-                                screenHeight = latestExtraction.screenHeight,
-                                cardBounds = latestExtraction.cardBounds,
+                                screenHeight = quickComp.screenHeight,
+                                cardBounds = quickComp.cardBounds,
                                 animateNew = true,
-                                appliedDriftPx = latestExtraction.appliedDriftPx,
-                                snapshotAtMs = latestExtraction.snapshotAtMs
+                                appliedDriftPx = quickComp.appliedDriftPx,
+                                snapshotAtMs = quickComp.snapshotAtMs
                             )
                         } else if (consecutiveEmptyExtractions == 0) {
                             renderOverlays(
@@ -573,6 +703,33 @@ class SocialFilterAccessibilityService : AccessibilityService() {
                                 appliedDriftPx = extraction.appliedDriftPx,
                                 snapshotAtMs = extraction.snapshotAtMs
                             )
+                        }
+
+                        // Follow-up full sync only when not actively mid-scroll
+                        if (System.currentTimeMillis() - lastDirectDeltaScrollAtMs > 140L) {
+                            val refreshed = withContext(treeReadDispatcher) {
+                                val latestRaw = extractPostsForPackage(adapter, pkg, refreshRoot = true)
+                                if (!latestRaw.windowAvailable) return@withContext null
+                                val comp = latestRaw.compensatedToCurrentScroll()
+                                if (comp.posts.isEmpty()) return@withContext null
+                                val (latestInstant, _) = resolveInstantWithMemory(comp.posts, latestSettings)
+                                comp to latestInstant
+                            }
+                            if (activePackage == pkg && refreshed != null) {
+                                val (latestExtraction, latestInstant) = refreshed
+                                consecutiveEmptyExtractions = 0
+                                renderOverlays(
+                                    platform = adapter.platform,
+                                    posts = latestExtraction.posts,
+                                    verdicts = latestInstant,
+                                    settings = latestSettings,
+                                    screenHeight = latestExtraction.screenHeight,
+                                    cardBounds = latestExtraction.cardBounds,
+                                    animateNew = true,
+                                    appliedDriftPx = latestExtraction.appliedDriftPx,
+                                    snapshotAtMs = latestExtraction.snapshotAtMs
+                                )
+                            }
                         }
                     }
 
@@ -596,7 +753,8 @@ class SocialFilterAccessibilityService : AccessibilityService() {
                         }
                     }
                 } finally {
-                    toQuery.forEach { inFlightHashes.remove(it.postIdHash) }
+                    addedHashes.forEach { inFlightHashes.remove(it) }
+                    addedKeys.forEach { inFlightOverlayKeys.remove(it) }
                 }
             }
         }
@@ -718,13 +876,32 @@ class SocialFilterAccessibilityService : AccessibilityService() {
                                 merged[verdict.postIdHash] = verdict
                                 launch(Dispatchers.Main.immediate) {
                                     if (activePackage == pkg) {
-                                        renderOverlays(
-                                            platform = post.platform,
-                                            posts = allPosts,
-                                            verdicts = merged,
-                                            settings = settings,
-                                            screenHeight = screenHeight
-                                        )
+                                        val latestComp = lastValidExtraction?.compensatedToCurrentScroll()
+                                        if (latestComp != null && latestComp.posts.isNotEmpty()) {
+                                            val quickVerdicts = LinkedHashMap<String, FilterVerdict>()
+                                            for (p in latestComp.posts) {
+                                                memoryCache.getForPost(p)?.let { quickVerdicts[p.postIdHash] = it }
+                                                    ?: merged[p.postIdHash]?.let { quickVerdicts[p.postIdHash] = it }
+                                            }
+                                            renderOverlays(
+                                                platform = post.platform,
+                                                posts = latestComp.posts,
+                                                verdicts = quickVerdicts,
+                                                settings = settings,
+                                                screenHeight = latestComp.screenHeight,
+                                                cardBounds = latestComp.cardBounds,
+                                                appliedDriftPx = latestComp.appliedDriftPx,
+                                                snapshotAtMs = latestComp.snapshotAtMs
+                                            )
+                                        } else {
+                                            renderOverlays(
+                                                platform = post.platform,
+                                                posts = allPosts,
+                                                verdicts = merged,
+                                                settings = settings,
+                                                screenHeight = screenHeight
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -773,6 +950,8 @@ class SocialFilterAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         _isServiceRunning.value = false
         pendingScrollTrack = false
+        lastValidExtraction = null
+        replaceLatestScrollSource(null)
         scanJob?.cancel()
         scrollTrackJob?.cancel()
         postScrollSnapJob?.cancel()
@@ -780,6 +959,7 @@ class SocialFilterAccessibilityService : AccessibilityService() {
         spatialTracker.clear()
         scrollDeltaTracker.reset()
         memoryCache.clear()
+        inFlightOverlayKeys.clear()
         llmRetryCounts.clear()
         if (::overlayController.isInitialized) {
             overlayController.clearAll()
@@ -791,9 +971,11 @@ class SocialFilterAccessibilityService : AccessibilityService() {
     }
 
     companion object {
-        private const val SCAN_DEBOUNCE_MS = 220L
-        private const val MIN_CONTENT_SCAN_INTERVAL_MS = 450L
-        private const val SCROLL_TRACK_INTERVAL_MS = 12L
+        private const val SCAN_DEBOUNCE_MS = 95L
+        private const val MIN_CONTENT_SCAN_INTERVAL_MS = 360L
+        private const val MAX_SCROLL_SCAN_STARVATION_MS = 480L
+        private const val FALLBACK_SCROLL_TRACK_INTERVAL_MS = 12L
+        private const val DIRECT_DELTA_DISCOVERY_INTERVAL_MS = 110L
         private const val POST_SCROLL_SNAP_MS = 48L
         private const val REFRESH_WATCHDOG_FIRST_MS = 850L
         private const val REFRESH_WATCHDOG_SECOND_DELTA_MS = 1100L

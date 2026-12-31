@@ -47,6 +47,8 @@ class VerdictCacheDatabase private constructor(context: Context) :
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences(STATS_PREFS, Context.MODE_PRIVATE)
     private val hotCache = LruCache<String, FilterVerdict>(512)
+    private val authorBlockCache = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+    private val cacheHitsCounter = java.util.concurrent.atomic.AtomicInteger(prefs.getInt(KEY_CACHE_HITS, 0))
 
     private val _statsFlow = MutableStateFlow(readStats())
     val statsFlow: StateFlow<FilterStats> = _statsFlow.asStateFlow()
@@ -187,7 +189,8 @@ class VerdictCacheDatabase private constructor(context: Context) :
 
     override fun isAuthorBlocked(platform: SocialPlatform, author: String): Boolean {
         val key = AuthorNormalization.normalizeKey(platform, author) ?: return false
-        readableDatabase.query(
+        authorBlockCache[key]?.let { return it }
+        val blocked = readableDatabase.query(
             TABLE_AUTHOR_BLOCKS,
             arrayOf("is_blocked"),
             "author_key = ?",
@@ -197,11 +200,10 @@ class VerdictCacheDatabase private constructor(context: Context) :
             null,
             "1"
         ).use { cursor ->
-            if (cursor.moveToFirst()) {
-                return cursor.getInt(0) == 1
-            }
+            if (cursor.moveToFirst()) cursor.getInt(0) == 1 else false
         }
-        return false
+        authorBlockCache[key] = blocked
+        return blocked
     }
 
     override fun recordAuthorAdHit(
@@ -243,6 +245,7 @@ class VerdictCacheDatabase private constructor(context: Context) :
             put("updated_at", System.currentTimeMillis())
         }
         db.insertWithOnConflict(TABLE_AUTHOR_BLOCKS, null, values, SQLiteDatabase.CONFLICT_REPLACE)
+        authorBlockCache[key] = nowBlocked
         _blockedAuthorsVersion.value = _blockedAuthorsVersion.value + 1L
         return nowBlocked
     }
@@ -250,6 +253,7 @@ class VerdictCacheDatabase private constructor(context: Context) :
     override fun unblockAuthor(platform: SocialPlatform, author: String) {
         val key = AuthorNormalization.normalizeKey(platform, author) ?: return
         writableDatabase.delete(TABLE_AUTHOR_BLOCKS, "author_key = ?", arrayOf(key))
+        authorBlockCache.remove(key)
         _blockedAuthorsVersion.value = _blockedAuthorsVersion.value + 1L
     }
 
@@ -286,6 +290,7 @@ class VerdictCacheDatabase private constructor(context: Context) :
                     put("updated_at", now)
                 }
                 db.insertWithOnConflict(TABLE_AUTHOR_BLOCKS, null, values, SQLiteDatabase.CONFLICT_REPLACE)
+                authorBlockCache[key] = true
                 imported++
             }
             db.setTransactionSuccessful()
@@ -432,7 +437,7 @@ class VerdictCacheDatabase private constructor(context: Context) :
                 }
             }
         }
-        val cacheHits = prefs.getInt(KEY_CACHE_HITS, 0)
+        val cacheHits = cacheHitsCounter.get()
         return FilterStats(
             totalScanned = total,
             adsFlagged = ads,
@@ -442,7 +447,7 @@ class VerdictCacheDatabase private constructor(context: Context) :
     }
 
     private fun incrementCacheHits() {
-        val updated = prefs.getInt(KEY_CACHE_HITS, 0) + 1
+        val updated = cacheHitsCounter.incrementAndGet()
         prefs.edit().putInt(KEY_CACHE_HITS, updated).apply()
         _statsFlow.value = _statsFlow.value.copy(cacheHits = updated)
     }
@@ -451,6 +456,8 @@ class VerdictCacheDatabase private constructor(context: Context) :
         writableDatabase.delete(TABLE_VERDICTS, null, null)
         writableDatabase.delete(TABLE_AUTHOR_BLOCKS, null, null)
         hotCache.evictAll()
+        authorBlockCache.clear()
+        cacheHitsCounter.set(0)
         prefs.edit().putInt(KEY_CACHE_HITS, 0).apply()
         resetUsageStats()
         _statsFlow.value = FilterStats()

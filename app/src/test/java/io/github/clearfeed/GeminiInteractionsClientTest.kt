@@ -239,6 +239,9 @@ class GeminiInteractionsClientTest {
         val recorded = server.takeRequest()
         val reqJson = json.parseToJsonElement(recorded.body.readUtf8()).jsonObject
         assertEquals("gemini-helium", reqJson["model"]?.jsonPrimitive?.content)
+        val genCfg = reqJson["generation_config"]!!.jsonObject
+        assertEquals("low", genCfg["thinking_level"]?.jsonPrimitive?.content)
+        assertEquals(2048, genCfg["max_output_tokens"]?.jsonPrimitive?.content?.toInt())
         val tools = reqJson["tools"]!!.jsonArray
         assertEquals("google_search", tools[0].jsonObject["type"]?.jsonPrimitive?.content)
     }

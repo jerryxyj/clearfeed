@@ -1,0 +1,3 @@
+- Fixed background tree reads fighting exact scrollDeltaY positions and added direct event.source fast-path (220 nodes / 10 depth) for fallback scrolls.
+- Fixed long-fling LLM starvation, off-main-thread SQLite/cache lookups during scroll, 0ms instant post-LLM painting, and in-flight content-key deduplication.
+- Fixed Choreographer clock mismatch, pre-layout hostOffsetValid bug, SpatialOverlayTracker card-stealing, event.eventTime velocity jitter, and Gemini max_output_tokens cutoffs.
