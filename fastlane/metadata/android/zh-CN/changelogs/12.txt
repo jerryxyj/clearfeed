@@ -1,0 +1,3 @@
+- 修复后台节点树读取覆盖精确 scrollDeltaY 坐标导致的回弹拖影，新增 event.source 直读轻通道（220 节点 / 10 层）。
+- 修复长惯性滑动期 LLM 饥饿延迟、滑动期后台 SQLite/缓存秒查、LLM 返回 0ms 瞬时上屏，以及滚动中重复发起 LLM 请求。
+- 修复 Choreographer 时钟错配、布局前 hostOffset 失效、同列误抢邻近卡片、eventTime 测速抖动及 Gemini 输出截断，并支持多批并行分类。

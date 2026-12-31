@@ -9,7 +9,6 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Choreographer
@@ -62,9 +61,11 @@ class OverlayController(
     private var activeVelocityPxPerMs: Float = 0f
     private var currentLeadY: Float = 0f
     private var extrapolatedShiftY: Float = 0f
-    private var lastVelocitySampleUptimeMs: Long = 0L
-    private var lastAnchorUpdateUptimeMs: Long = 0L
-    private var lastFrameUptimeMs: Long = 0L
+    private var dynamicLeadMs: Float = DEFAULT_PIPELINE_LEAD_MS
+    private var lastVelocitySampleNanos: Long = 0L
+    private var lastDirectDeltaNanos: Long = 0L
+    private var lastFrameNanos: Long = 0L
+    private var anchorUpdatedSinceLastFrame: Boolean = false
     private var lastScreenHeight: Int = 0
     private var choreographerPosted: Boolean = false
 
@@ -75,26 +76,26 @@ class OverlayController(
         choreographerPosted = false
         val host = anchoredHostView
         if (host == null || host.visibility != View.VISIBLE || anchoredChildrenByKey.isEmpty()) {
-            activeVelocityPxPerMs = 0f
-            currentLeadY = 0f
-            extrapolatedShiftY = 0f
-            lastFrameUptimeMs = 0L
+            stopChoreographer()
             return@FrameCallback
         }
-        val nowMs = (frameTimeNanos / 1_000_000L).takeIf { it > 0L } ?: SystemClock.uptimeMillis()
-        val dtMs = if (lastFrameUptimeMs > 0L) (nowMs - lastFrameUptimeMs).coerceIn(1L, 20L) else 8L
-        lastFrameUptimeMs = nowMs
+        val nowNanos = if (frameTimeNanos > 0L) frameTimeNanos else System.nanoTime()
+        val dtMs = if (lastFrameNanos > 0L) ((nowNanos - lastFrameNanos) / 1_000_000f).coerceIn(1f, 20f) else 8.33f
+        lastFrameNanos = nowNanos
 
-        val ageMs = nowMs - lastVelocitySampleUptimeMs
-        val keepRunning = if (ageMs <= MOTION_ACTIVE_WINDOW_MS && abs(activeVelocityPxPerMs) >= 0.08f) {
-            val targetLead = (activeVelocityPxPerMs * PIPELINE_LEAD_MS).coerceIn(-MAX_LEAD_PX, MAX_LEAD_PX)
-            currentLeadY = currentLeadY * 0.40f + targetLead * 0.60f
-            if (nowMs - lastAnchorUpdateUptimeMs >= 6L) {
+        val ageNs = (System.nanoTime() - lastVelocitySampleNanos).coerceAtLeast(0L)
+        val keepRunning = if (ageNs <= MOTION_ACTIVE_WINDOW_NS && abs(activeVelocityPxPerMs) >= 0.08f) {
+            val targetLead = (activeVelocityPxPerMs * dynamicLeadMs).coerceIn(-MAX_LEAD_PX, MAX_LEAD_PX)
+            currentLeadY = currentLeadY * 0.35f + targetLead * 0.65f
+            if (anchorUpdatedSinceLastFrame) {
+                anchorUpdatedSinceLastFrame = false
+            } else {
                 extrapolatedShiftY = (extrapolatedShiftY + activeVelocityPxPerMs * dtMs)
                     .coerceIn(-MAX_EXTRAPOLATED_PX, MAX_EXTRAPOLATED_PX)
             }
             true
         } else {
+            anchorUpdatedSinceLastFrame = false
             currentLeadY *= 0.45f
             if (abs(currentLeadY) < 0.6f) currentLeadY = 0f
             extrapolatedShiftY *= 0.45f
@@ -114,7 +115,7 @@ class OverlayController(
         if (keepRunning) {
             scheduleNextFrame()
         } else {
-            lastFrameUptimeMs = 0L
+            lastFrameNanos = 0L
         }
     }
 
@@ -249,7 +250,8 @@ class OverlayController(
         items: List<Pair<ExtractedPost, FilterVerdict>>,
         settings: AppSettings,
         screenHeight: Int,
-        animateNew: Boolean = true
+        animateNew: Boolean = true,
+        snapToExact: Boolean = false
     ) {
         if (settings.anchoredOverlayMode == AnchoredOverlayMode.OFF) {
             clearAnchoredOverlays()
@@ -354,13 +356,19 @@ class OverlayController(
             host.visibility = View.VISIBLE
             updateHostClipAndOffsets(host, safeTop, safeBottom)
 
-            val nowMs = SystemClock.uptimeMillis()
-            extrapolatedShiftY = 0f
-            lastAnchorUpdateUptimeMs = nowMs
-            if (animateNew && nowMs - lastVelocitySampleUptimeMs > MOTION_ACTIVE_WINDOW_MS) {
-                currentLeadY = 0f
+            val nowNanos = System.nanoTime()
+            val directScrollActive = !snapToExact &&
+                lastDirectDeltaNanos > 0L &&
+                (nowNanos - lastDirectDeltaNanos) <= DIRECT_SCROLL_AUTHORITATIVE_NS
+
+            if (!directScrollActive) {
+                extrapolatedShiftY = 0f
+                anchorUpdatedSinceLastFrame = true
+                if (animateNew && (nowNanos - lastVelocitySampleNanos) > MOTION_ACTIVE_WINDOW_NS) {
+                    currentLeadY = 0f
+                }
             }
-            val transientY = currentLeadY
+            val transientY = currentLeadY + extrapolatedShiftY
 
             // 1. Remove children whose cards are no longer visible
             val iterator = anchoredChildrenByKey.entries.iterator()
@@ -379,9 +387,22 @@ class OverlayController(
                 val existing = anchoredChildrenByKey[desired.key]
                 if (existing != null && existing.styleSignature == desired.styleSignature) {
                     existing.rawLeft = raw.left
-                    existing.rawTop = raw.top
                     existing.rawRight = raw.right
-                    existing.rawBottom = raw.bottom
+                    if (directScrollActive) {
+                        val diffTop = raw.top - existing.rawTop
+                        val diffBottom = raw.bottom - existing.rawBottom
+                        if (abs(diffTop) > dp(64) || abs(diffBottom) > dp(64)) {
+                            existing.rawTop = raw.top
+                            existing.rawBottom = raw.bottom
+                        } else if (abs(diffTop) >= dp(8)) {
+                            val nudge = (diffTop * 0.15f).roundToInt()
+                            existing.rawTop += nudge
+                            existing.rawBottom += nudge
+                        }
+                    } else {
+                        existing.rawTop = raw.top
+                        existing.rawBottom = raw.bottom
+                    }
                     if (abs(existing.width - desired.targetWidth) >= 2 ||
                         abs(existing.height - desired.targetHeight) >= 2
                     ) {
@@ -440,15 +461,21 @@ class OverlayController(
         }
     }
 
-    fun applyVerticalScrollDelta(dyPx: Int, velocityPxPerMs: Float, screenHeight: Int) {
+    fun applyVerticalScrollDelta(
+        dyPx: Int,
+        velocityPxPerMs: Float,
+        leadMs: Float,
+        screenHeight: Int
+    ) {
         runOnMain {
             val host = anchoredHostView ?: return@runOnMain
             if (anchoredChildrenByKey.isEmpty() || host.visibility != View.VISIBLE) return@runOnMain
 
-            val nowMs = SystemClock.uptimeMillis()
+            val nowNanos = System.nanoTime()
             lastScreenHeight = screenHeight
             activeVelocityPxPerMs = velocityPxPerMs
-            lastVelocitySampleUptimeMs = nowMs
+            lastVelocitySampleNanos = nowNanos
+            dynamicLeadMs = leadMs.coerceIn(10f, 26f)
 
             if (dyPx != 0) {
                 for (entry in anchoredChildrenByKey.values) {
@@ -456,11 +483,16 @@ class OverlayController(
                     entry.rawBottom += dyPx
                 }
                 extrapolatedShiftY = 0f
-                lastAnchorUpdateUptimeMs = nowMs
+                anchorUpdatedSinceLastFrame = true
+                lastDirectDeltaNanos = nowNanos
             }
 
-            val targetLead = (velocityPxPerMs * PIPELINE_LEAD_MS).coerceIn(-MAX_LEAD_PX, MAX_LEAD_PX)
-            currentLeadY = currentLeadY * 0.42f + targetLead * 0.58f
+            val targetLead = (velocityPxPerMs * dynamicLeadMs).coerceIn(-MAX_LEAD_PX, MAX_LEAD_PX)
+            currentLeadY = if (currentLeadY == 0f) {
+                targetLead * 0.85f
+            } else {
+                currentLeadY * 0.35f + targetLead * 0.65f
+            }
 
             val safeTop = dp(52)
             val safeBottom = (screenHeight - dp(52)).coerceAtLeast(safeTop + dp(60))
@@ -481,17 +513,21 @@ class OverlayController(
             val host = anchoredHostView ?: return@runOnMain
             if (anchoredChildrenByKey.isEmpty() || host.visibility != View.VISIBLE) return@runOnMain
 
-            val nowMs = SystemClock.uptimeMillis()
+            val nowNanos = System.nanoTime()
             lastScreenHeight = screenHeight
             activeVelocityPxPerMs = velocityPxPerMs
-            lastVelocitySampleUptimeMs = nowMs
+            lastVelocitySampleNanos = nowNanos
             if (abs(velocityPxPerMs) < 0.05f) {
                 currentLeadY *= 0.35f
                 extrapolatedShiftY = 0f
                 if (abs(currentLeadY) < 0.6f) currentLeadY = 0f
             } else {
-                val targetLead = (velocityPxPerMs * PIPELINE_LEAD_MS).coerceIn(-MAX_LEAD_PX, MAX_LEAD_PX)
-                currentLeadY = currentLeadY * 0.42f + targetLead * 0.58f
+                val targetLead = (velocityPxPerMs * dynamicLeadMs).coerceIn(-MAX_LEAD_PX, MAX_LEAD_PX)
+                currentLeadY = if (currentLeadY == 0f) {
+                    targetLead * 0.85f
+                } else {
+                    currentLeadY * 0.35f + targetLead * 0.65f
+                }
             }
 
             val safeTop = dp(52)
@@ -536,7 +572,9 @@ class OverlayController(
         activeVelocityPxPerMs = 0f
         currentLeadY = 0f
         extrapolatedShiftY = 0f
-        lastFrameUptimeMs = 0L
+        anchorUpdatedSinceLastFrame = false
+        lastFrameNanos = 0L
+        lastDirectDeltaNanos = 0L
     }
 
     private fun updateHostClipAndOffsets(host: FrameLayout, safeTop: Int, safeBottom: Int) {
@@ -545,7 +583,9 @@ class OverlayController(
             host.getLocationOnScreen(loc)
             cachedHostOffsetX = loc[0]
             cachedHostOffsetY = loc[1]
-            hostOffsetValid = true
+            if (host.isLaidOut && host.width > 0) {
+                hostOffsetValid = true
+            }
         }
         val clipTop = (safeTop - cachedHostOffsetY).coerceAtLeast(0)
         val clipBottom = (safeBottom - cachedHostOffsetY).coerceAtLeast(clipTop + 1)
@@ -616,12 +656,25 @@ class OverlayController(
             addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
                 val loc = IntArray(2)
                 v.getLocationOnScreen(loc)
+                val changed = loc[0] != cachedHostOffsetX || loc[1] != cachedHostOffsetY
                 cachedHostOffsetX = loc[0]
                 cachedHostOffsetY = loc[1]
-                hostOffsetValid = true
+                if (v.isLaidOut && v.width > 0) {
+                    hostOffsetValid = true
+                }
                 lastClipTop = -1
                 lastClipBottom = -1
                 lastClipRight = -1
+                if (changed && anchoredChildrenByKey.isNotEmpty() && v is FrameLayout) {
+                    val screenH = lastScreenHeight.takeIf { it > 0 } ?: context.resources.displayMetrics.heightPixels
+                    val safeTop = dp(52)
+                    val safeBottom = (screenH - dp(52)).coerceAtLeast(safeTop + dp(60))
+                    updateHostClipAndOffsets(v, safeTop, safeBottom)
+                    val transientY = currentLeadY + extrapolatedShiftY
+                    for (entry in anchoredChildrenByKey.values) {
+                        applyEntryTransform(entry, safeTop, safeBottom, transientY)
+                    }
+                }
             }
         }
         val params = WindowManager.LayoutParams(
@@ -993,9 +1046,10 @@ class OverlayController(
     }
 
     companion object {
-        private const val PIPELINE_LEAD_MS = 14f
-        private const val MAX_LEAD_PX = 36f
-        private const val MAX_EXTRAPOLATED_PX = 64f
-        private const val MOTION_ACTIVE_WINDOW_MS = 46L
+        private const val DEFAULT_PIPELINE_LEAD_MS = 14f
+        private const val MAX_LEAD_PX = 42f
+        private const val MAX_EXTRAPOLATED_PX = 68f
+        private const val MOTION_ACTIVE_WINDOW_NS = 48_000_000L
+        private const val DIRECT_SCROLL_AUTHORITATIVE_NS = 90_000_000L
     }
 }

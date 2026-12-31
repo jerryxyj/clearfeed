@@ -243,9 +243,19 @@ class SpatialOverlayTracker(private val maxAgeMs: Long = 1400L) {
                     ) {
                         continue
                     }
+                    val maxHeightDiff = max(160, (track.bounds.height * 0.42f).toInt())
+                    if (abs(candidate.height - track.bounds.height) > maxHeightDiff) {
+                        continue
+                    }
+                    // Prevent jumping across card boundaries onto the next/previous card in the same column
+                    if (candidate.top >= track.bounds.bottom - 24 || candidate.bottom <= track.bounds.top + 24) {
+                        if (min(abs(candidate.top - track.bounds.top), abs(candidate.bottom - track.bounds.bottom)) > 140) {
+                            continue
+                        }
+                    }
                     val dyTop = abs(candidate.top - track.bounds.top)
                     val dyBottom = abs(candidate.bottom - track.bounds.bottom)
-                    val shift = min(dyTop, dyBottom)
+                    val shift = max(dyTop, dyBottom)
                     if (shift <= maxVerticalShift && shift < bestShift) {
                         bestShift = shift
                         bestIndex = i
@@ -349,10 +359,15 @@ class ScrollDeltaTracker {
     var lastMotionAtMs: Long = 0L
         private set
 
+    @Volatile
+    var lastDeliveryLagMs: Long = 0L
+        private set
+
     private var lastScrollY: Int = -1
     private var lastSourceTag: String = ""
     private var lastEventAtMs: Long = 0L
     private var lastDeltaEventAtMs: Long = 0L
+    private var lastSampleEventTimeMs: Long = 0L
 
     fun onScrollEvent(
         scrollDeltaX: Int,
@@ -361,7 +376,8 @@ class ScrollDeltaTracker {
         maxScrollY: Int,
         className: String,
         screenHeight: Int,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        eventTimeMs: Long = nowMs
     ): Int {
         if (className.contains("viewpager", ignoreCase = true)) {
             return 0
@@ -376,7 +392,12 @@ class ScrollDeltaTracker {
                 }
                 if (scrollDeltaY != 0 && abs(scrollDeltaY) <= maxJump) {
                     val screenShift = -scrollDeltaY
-                    updateVelocityLocked(screenShift, prevEventAtMs = lastDeltaEventAtMs, nowMs = nowMs)
+                    updateVelocityLocked(
+                        screenShift = screenShift,
+                        prevSampleTimeMs = lastSampleEventTimeMs,
+                        sampleTimeMs = eventTimeMs,
+                        nowMs = nowMs
+                    )
                     cumulativeShiftY += screenShift
                     lastScrollY = scrollY
                     lastSourceTag = className
@@ -389,7 +410,7 @@ class ScrollDeltaTracker {
             }
 
             if (scrollY >= 0) {
-                val prevEventAtMs = if (lastDeltaEventAtMs > 0L) lastDeltaEventAtMs else lastEventAtMs
+                val prevSampleTimeMs = if (lastSampleEventTimeMs > 0L) lastSampleEventTimeMs else lastEventAtMs
                 val dy = if (className == lastSourceTag &&
                     lastScrollY >= 0 &&
                     nowMs - lastEventAtMs <= 280L
@@ -403,7 +424,12 @@ class ScrollDeltaTracker {
                 lastEventAtMs = nowMs
                 if (dy != 0 && abs(dy) <= maxJump) {
                     val screenShift = -dy
-                    updateVelocityLocked(screenShift, prevEventAtMs = prevEventAtMs, nowMs = nowMs)
+                    updateVelocityLocked(
+                        screenShift = screenShift,
+                        prevSampleTimeMs = prevSampleTimeMs,
+                        sampleTimeMs = eventTimeMs,
+                        nowMs = nowMs
+                    )
                     cumulativeShiftY += screenShift
                     lastDeltaEventAtMs = nowMs
                     lastMotionAtMs = nowMs
@@ -414,15 +440,26 @@ class ScrollDeltaTracker {
         }
     }
 
-    private fun updateVelocityLocked(screenShift: Int, prevEventAtMs: Long, nowMs: Long) {
-        val gap = nowMs - prevEventAtMs
-        val dt = if (prevEventAtMs > 0L && gap in 1L..120L) gap.coerceAtLeast(4L) else 12L
+    private fun updateVelocityLocked(
+        screenShift: Int,
+        prevSampleTimeMs: Long,
+        sampleTimeMs: Long,
+        nowMs: Long
+    ) {
+        val gap = sampleTimeMs - prevSampleTimeMs
+        val dt = if (prevSampleTimeMs > 0L && gap in 1L..120L) gap.coerceAtLeast(4L) else 10L
         val inst = (screenShift.toFloat() / dt.toFloat()).coerceIn(-MAX_VELOCITY_PX_PER_MS, MAX_VELOCITY_PX_PER_MS)
         velocityPxPerMs = if (lastMotionAtMs == 0L || nowMs - lastMotionAtMs > 80L || velocityPxPerMs * inst < 0f) {
-            inst * 0.75f
+            inst * 0.90f
         } else {
-            velocityPxPerMs * 0.42f + inst * 0.58f
+            velocityPxPerMs * 0.35f + inst * 0.65f
         }
+        lastDeliveryLagMs = (nowMs - sampleTimeMs).coerceIn(0L, 24L)
+        lastSampleEventTimeMs = sampleTimeMs
+    }
+
+    fun recommendedLeadMs(): Float {
+        return (11f + lastDeliveryLagMs.toFloat()).coerceIn(12f, 26f)
     }
 
     fun recordMeasuredCardShift(
@@ -488,6 +525,8 @@ class ScrollDeltaTracker {
             lastSourceTag = ""
             lastEventAtMs = 0L
             lastDeltaEventAtMs = 0L
+            lastSampleEventTimeMs = 0L
+            lastDeliveryLagMs = 0L
             velocityPxPerMs = 0f
             lastMotionAtMs = 0L
         }
