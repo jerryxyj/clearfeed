@@ -1,0 +1,2 @@
+- Fixed Accessibility overlays appearing over the lock screen or expanded notification shade when locking directly from Xiaohongshu/X.
+- Added ACTION_SCREEN_OFF / ACTION_SCREEN_ON / ACTION_USER_PRESENT handling, Keyguard/PowerManager gates in OverlayController, and full-screen SystemUI shade detection while keeping memory cache warm for instant 0ms restore after unlock.

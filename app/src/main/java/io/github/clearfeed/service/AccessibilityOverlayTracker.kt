@@ -36,8 +36,12 @@ object AccessibilityPackagePolicy {
         activeMonitoredPkg: String,
         foregroundAppPkg: String?,
         isEventPkgMonitored: Boolean,
-        isWindowStateChanged: Boolean
+        isWindowStateChanged: Boolean,
+        isScreenLockedOrCovered: Boolean = false
     ): PackageEventDecision {
+        if (isScreenLockedOrCovered) {
+            return PackageEventDecision.CLEAR_ON_APP_EXIT
+        }
         if (isSystemNoisePackage(eventPkg)) {
             return PackageEventDecision.IGNORE_NOISE
         }

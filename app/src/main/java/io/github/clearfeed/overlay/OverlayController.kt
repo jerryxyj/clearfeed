@@ -1,5 +1,6 @@
 package io.github.clearfeed.overlay
 
+import android.app.KeyguardManager
 import android.content.Context
 import android.graphics.Color
 import android.graphics.PixelFormat
@@ -9,6 +10,7 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Choreographer
@@ -46,6 +48,8 @@ class OverlayController(
     )
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val keyguardManager = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+    private val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
     private var anchoredHostView: FrameLayout? = null
     private var cachedHostOffsetX: Int = 0
     private var cachedHostOffsetY: Int = 0
@@ -119,6 +123,12 @@ class OverlayController(
         }
     }
 
+    private fun isScreenLockedOrOff(): Boolean {
+        val interactive = powerManager?.isInteractive ?: true
+        val locked = (keyguardManager?.isKeyguardLocked == true) || (keyguardManager?.isDeviceLocked == true)
+        return !interactive || locked
+    }
+
     private fun runOnMain(block: () -> Unit) {
         if (Looper.myLooper() == Looper.getMainLooper()) {
             block()
@@ -137,6 +147,10 @@ class OverlayController(
         if (!verdict.category.isFlagged || verdict.confidence < settings.confidenceThreshold) return
 
         runOnMain {
+            if (isScreenLockedOrOff()) {
+                clearAllInternal()
+                return@runOnMain
+            }
             removeViewSafely(topCapsuleView)
             topCapsuleView = null
             mainHandler.removeCallbacks(dismissCapsuleRunnable)
@@ -263,6 +277,10 @@ class OverlayController(
         }
 
         runOnMain {
+            if (isScreenLockedOrOff()) {
+                clearAllInternal()
+                return@runOnMain
+            }
             val isZh = settings.appLanguage.isChinese()
             val safeTop = dp(52)
             val safeBottom = (screenHeight - dp(52)).coerceAtLeast(safeTop + dp(60))
@@ -468,6 +486,10 @@ class OverlayController(
         screenHeight: Int
     ) {
         runOnMain {
+            if (isScreenLockedOrOff()) {
+                clearAllInternal()
+                return@runOnMain
+            }
             val host = anchoredHostView ?: return@runOnMain
             if (anchoredChildrenByKey.isEmpty() || host.visibility != View.VISIBLE) return@runOnMain
 
@@ -510,6 +532,10 @@ class OverlayController(
 
     fun onMeasuredScrollVelocity(velocityPxPerMs: Float, screenHeight: Int) {
         runOnMain {
+            if (isScreenLockedOrOff()) {
+                clearAllInternal()
+                return@runOnMain
+            }
             val host = anchoredHostView ?: return@runOnMain
             if (anchoredChildrenByKey.isEmpty() || host.visibility != View.VISIBLE) return@runOnMain
 
@@ -703,6 +729,10 @@ class OverlayController(
 
     fun showFactCheckLoading() {
         runOnMain {
+            if (isScreenLockedOrOff()) {
+                clearAllInternal()
+                return@runOnMain
+            }
             removeViewSafely(factCheckCardView)
             factCheckCardView = null
             mainHandler.removeCallbacks(dismissFactCheckRunnable)
@@ -749,6 +779,10 @@ class OverlayController(
 
     fun showFactCheckResult(result: FactCheckResult) {
         runOnMain {
+            if (isScreenLockedOrOff()) {
+                clearAllInternal()
+                return@runOnMain
+            }
             removeViewSafely(factCheckCardView)
             factCheckCardView = null
             mainHandler.removeCallbacks(dismissFactCheckRunnable)
@@ -990,21 +1024,23 @@ class OverlayController(
     }
 
     fun clearAll() {
-        runOnMain {
-            mainHandler.removeCallbacks(dismissCapsuleRunnable)
-            mainHandler.removeCallbacks(dismissFactCheckRunnable)
-            clearAnchoredOverlaysInternal()
-            removeViewSafely(anchoredHostView)
-            anchoredHostView = null
-            hostOffsetValid = false
-            lastClipTop = -1
-            lastClipBottom = -1
-            lastClipRight = -1
-            removeViewSafely(topCapsuleView)
-            topCapsuleView = null
-            removeViewSafely(factCheckCardView)
-            factCheckCardView = null
-        }
+        runOnMain { clearAllInternal() }
+    }
+
+    private fun clearAllInternal() {
+        mainHandler.removeCallbacks(dismissCapsuleRunnable)
+        mainHandler.removeCallbacks(dismissFactCheckRunnable)
+        clearAnchoredOverlaysInternal()
+        removeViewSafely(anchoredHostView)
+        anchoredHostView = null
+        hostOffsetValid = false
+        lastClipTop = -1
+        lastClipBottom = -1
+        lastClipRight = -1
+        removeViewSafely(topCapsuleView)
+        topCapsuleView = null
+        removeViewSafely(factCheckCardView)
+        factCheckCardView = null
     }
 
     private fun fadeOutAndRemoveTopCapsule() {

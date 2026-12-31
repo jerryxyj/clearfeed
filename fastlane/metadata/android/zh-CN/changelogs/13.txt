@@ -1,0 +1,2 @@
+- 修复在小红书/X 等应用内直接锁屏或下拉通知栏时，被屏蔽的黑框遮罩覆盖在锁屏界面的问题。
+- 新增亮灭屏/解锁广播监听（ACTION_SCREEN_OFF / ACTION_SCREEN_ON / ACTION_USER_PRESENT）、OverlayController 锁屏硬拦截及全屏系统遮罩检测；解锁回到应用后保留内存缓存，0ms 恢复遮罩不重复计费。
