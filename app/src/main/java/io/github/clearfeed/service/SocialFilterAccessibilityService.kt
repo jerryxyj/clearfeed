@@ -2,15 +2,23 @@ package io.github.clearfeed.service
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.app.KeyguardManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.Path
+import android.graphics.Rect
 import android.os.Build
+import android.os.PowerManager
 import android.os.SystemClock
 import android.view.Display
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import androidx.core.content.ContextCompat
 import io.github.clearfeed.data.SettingsRepository
 import io.github.clearfeed.data.VerdictCacheDatabase
 import io.github.clearfeed.filter.FilterPipeline
@@ -58,6 +66,19 @@ class SocialFilterAccessibilityService : AccessibilityService() {
     private lateinit var verdictDb: VerdictCacheDatabase
     private lateinit var filterPipeline: FilterPipeline
     private lateinit var overlayController: OverlayController
+    private lateinit var keyguardManager: KeyguardManager
+    private lateinit var powerManager: PowerManager
+    private var receiverRegistered: Boolean = false
+
+    private val screenStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> clearOverlaysForLockOrExit()
+                Intent.ACTION_SCREEN_ON -> if (isScreenLockedOrOff()) clearOverlaysForLockOrExit()
+                Intent.ACTION_USER_PRESENT -> resumeScanAfterUnlock()
+            }
+        }
+    }
 
     private val adapters: List<PlatformAdapter> = listOf(
         XPlatformAdapter(),
@@ -111,7 +132,82 @@ class SocialFilterAccessibilityService : AccessibilityService() {
         filterPipeline = FilterPipeline(verdictDb)
         val wm = getSystemService(WINDOW_SERVICE) as WindowManager
         overlayController = OverlayController(this, wm)
+        keyguardManager = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
+        powerManager = getSystemService(POWER_SERVICE) as PowerManager
+        if (!receiverRegistered) {
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_USER_PRESENT)
+            }
+            ContextCompat.registerReceiver(this, screenStateReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+            receiverRegistered = true
+        }
         _isServiceRunning.value = true
+    }
+
+    private fun isScreenLockedOrOff(): Boolean {
+        val interactive = if (::powerManager.isInitialized) powerManager.isInteractive else true
+        val locked = if (::keyguardManager.isInitialized) {
+            keyguardManager.isKeyguardLocked || keyguardManager.isDeviceLocked
+        } else {
+            false
+        }
+        return !interactive || locked
+    }
+
+    private fun isSystemShadeCoveringScreen(): Boolean {
+        val windowList = runCatching { windows }.getOrNull() ?: return false
+        val dm = resources.displayMetrics
+        val minCoverH = (dm.heightPixels * 0.55f).toInt()
+        val minCoverW = (dm.widthPixels * 0.70f).toInt()
+        val rect = Rect()
+        var hasActiveAppWindow = false
+        var hasCoveringSystemWindow = false
+        for (window in windowList) {
+            when (window.type) {
+                AccessibilityWindowInfo.TYPE_APPLICATION -> {
+                    if (window.isActive) hasActiveAppWindow = true
+                }
+                AccessibilityWindowInfo.TYPE_SYSTEM -> {
+                    if (window.isActive || window.isFocused) {
+                        window.getBoundsInScreen(rect)
+                        if (rect.height() >= minCoverH && rect.width() >= minCoverW) {
+                            hasCoveringSystemWindow = true
+                        }
+                    }
+                }
+            }
+        }
+        return !hasActiveAppWindow && hasCoveringSystemWindow
+    }
+
+    private fun clearOverlaysForLockOrExit() {
+        activePackage = ""
+        pendingScrollTrack = false
+        lastValidExtraction = null
+        replaceLatestScrollSource(null)
+        scanJob?.cancel()
+        scrollTrackJob?.cancel()
+        postScrollSnapJob?.cancel()
+        refreshWatchdogJob?.cancel()
+        spatialTracker.clear()
+        scrollDeltaTracker.reset()
+        consecutiveEmptyExtractions = 0
+        if (::overlayController.isInitialized) {
+            overlayController.clearAll()
+        }
+    }
+
+    private fun resumeScanAfterUnlock() {
+        if (isScreenLockedOrOff() || !::settingsRepo.isInitialized) return
+        val fgPkg = detectForegroundAppPackage() ?: return
+        val settings = settingsRepo.getCurrent()
+        val adapter = findEnabledAdapter(fgPkg, settings) ?: return
+        activePackage = fgPkg
+        consecutiveEmptyExtractions = 0
+        scheduleScan(adapter, fgPkg, settings, forceReset = true)
+        scheduleRefreshWatchdog(adapter, fgPkg)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -121,8 +217,15 @@ class SocialFilterAccessibilityService : AccessibilityService() {
         val adapter = findEnabledAdapter(pkg, settings)
         val isEventPkgMonitored = adapter != null
         val isWindowStateChanged = event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+        val lockedOrOff = isScreenLockedOrOff()
+        val shadeCovering = !lockedOrOff &&
+            activePackage.isNotEmpty() &&
+            (!isEventPkgMonitored || pkg != activePackage) &&
+            isSystemShadeCoveringScreen()
 
-        val foregroundAppPkg = if (pkg == packageName || !isEventPkgMonitored || pkg != activePackage) {
+        val foregroundAppPkg = if (lockedOrOff || shadeCovering) {
+            null
+        } else if (pkg == packageName || !isEventPkgMonitored || pkg != activePackage) {
             detectForegroundAppPackage()
         } else {
             activePackage
@@ -134,25 +237,15 @@ class SocialFilterAccessibilityService : AccessibilityService() {
             activeMonitoredPkg = activePackage,
             foregroundAppPkg = foregroundAppPkg,
             isEventPkgMonitored = isEventPkgMonitored,
-            isWindowStateChanged = isWindowStateChanged
+            isWindowStateChanged = isWindowStateChanged,
+            isScreenLockedOrCovered = lockedOrOff || shadeCovering
         )
 
         when (decision) {
             PackageEventDecision.IGNORE_NOISE -> return
 
             PackageEventDecision.CLEAR_ON_APP_EXIT -> {
-                activePackage = ""
-                pendingScrollTrack = false
-                lastValidExtraction = null
-                replaceLatestScrollSource(null)
-                scanJob?.cancel()
-                scrollTrackJob?.cancel()
-                postScrollSnapJob?.cancel()
-                refreshWatchdogJob?.cancel()
-                spatialTracker.clear()
-                scrollDeltaTracker.reset()
-                consecutiveEmptyExtractions = 0
-                overlayController.clearAll()
+                clearOverlaysForLockOrExit()
                 return
             }
 
@@ -949,6 +1042,10 @@ class SocialFilterAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         _isServiceRunning.value = false
+        if (receiverRegistered) {
+            runCatching { unregisterReceiver(screenStateReceiver) }
+            receiverRegistered = false
+        }
         pendingScrollTrack = false
         lastValidExtraction = null
         replaceLatestScrollSource(null)

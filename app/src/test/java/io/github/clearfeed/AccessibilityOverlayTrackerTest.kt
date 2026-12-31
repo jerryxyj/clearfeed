@@ -456,4 +456,45 @@ class AccessibilityOverlayTrackerTest {
         // Velocity should be close to -40 / 10 = -4.0 px/ms (unaffected by arrival lag)
         assertEquals(-3.8f, tracker.currentVelocityPxPerMs(nowMs = 1020L), 0.35f)
     }
+
+    @Test
+    fun packagePolicy_clearsOverlaysWhenScreenLockedOrCoveredEvenOnSystemUiEvent() {
+        assertEquals(
+            PackageEventDecision.CLEAR_ON_APP_EXIT,
+            AccessibilityPackagePolicy.decidePackageAction(
+                eventPkg = "com.android.systemui",
+                selfPkg = "io.github.clearfeed",
+                activeMonitoredPkg = "com.xingin.xhs",
+                foregroundAppPkg = null,
+                isEventPkgMonitored = false,
+                isWindowStateChanged = true,
+                isScreenLockedOrCovered = true
+            )
+        )
+        assertEquals(
+            PackageEventDecision.CLEAR_ON_APP_EXIT,
+            AccessibilityPackagePolicy.decidePackageAction(
+                eventPkg = "com.xingin.xhs",
+                selfPkg = "io.github.clearfeed",
+                activeMonitoredPkg = "com.xingin.xhs",
+                foregroundAppPkg = "com.xingin.xhs",
+                isEventPkgMonitored = true,
+                isWindowStateChanged = false,
+                isScreenLockedOrCovered = true
+            )
+        )
+        // Unlocked SystemUI noise remains ignored
+        assertEquals(
+            PackageEventDecision.IGNORE_NOISE,
+            AccessibilityPackagePolicy.decidePackageAction(
+                eventPkg = "com.android.systemui",
+                selfPkg = "io.github.clearfeed",
+                activeMonitoredPkg = "com.xingin.xhs",
+                foregroundAppPkg = "com.xingin.xhs",
+                isEventPkgMonitored = false,
+                isWindowStateChanged = true,
+                isScreenLockedOrCovered = false
+            )
+        )
+    }
 }
